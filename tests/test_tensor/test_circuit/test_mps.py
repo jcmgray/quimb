@@ -202,6 +202,23 @@ class TestCircuitMPS:
             atol=1e-10,
         )
 
+    def test_local_expectation_after_swap_matches_exact(self):
+        # a SWAP between neighbours is applied with swap_sites_with_compress,
+        # which must leave a correct orthogonality center for later
+        # canonicalization in local_expectation
+        gates = [
+            ("U3", 0.519, 2.038, 1.359, 1),
+            ("RY", -1.122, 2),
+            ("CRZ", 1.556, 2, 1),
+            ("SWAP", 1, 0),
+        ]
+        ce = qtn.Circuit.from_gates(gates)
+        cm = qtn.CircuitMPS.from_gates(gates)
+        ZZ = qu.pauli("Z") & qu.pauli("Z")
+        assert cm.local_expectation(ZZ, (1, 2)) == pytest.approx(
+            ce.local_expectation(ZZ, (1, 2)), abs=1e-10
+        )
+
     def test_sample_chaotic_matches_exact(self):
         # conditioned on the uniformly sampled qubit, the GHZ marginal is a
         # delta distribution, so the sample stream is pinned by the seed alone
