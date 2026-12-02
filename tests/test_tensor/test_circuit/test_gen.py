@@ -28,11 +28,11 @@ class TestCircuitGen:
             "rand": qtn.circ_ansatz_1D_rand,
         }[ansatz]
 
-        opts = dict(
-            n=n,
-            depth=3,
-            gate_opts=dict(contract=False),
-        )
+        opts = {
+            "n": n,
+            "depth": 3,
+            "gate_opts": {"contract": False},
+        }
         if cyclic:
             opts["cyclic"] = True
         if ansatz == "rand":
