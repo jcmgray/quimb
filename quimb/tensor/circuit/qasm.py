@@ -109,13 +109,6 @@ def to_clean_list(s, delimiter):
     return list(filter(None, (w.strip() for w in s.split(delimiter))))
 
 
-def multi_replace(s, replacements):
-    """Replace multiple substrings in a string."""
-    for w, r in replacements.items():
-        s = s.replace(w, r)
-    return s
-
-
 def _openqasm_replace_tokens(s, replacements):
     """Replace whole identifier-like tokens in an OpenQASM fragment."""
     if not replacements:
@@ -734,17 +727,17 @@ def parse_openqasm2_str(contents):
 
             # break body only back into individual lines, include semicolons
             gate_body = to_clean_list(gate_body, ";")
-            # insert formatters, (using simple `replace` on the whole line will
-            # scramble the label if parameters or qubits are letters etc)
+            # insert formatters for whole tokens only, so that names which
+            # overlap, such as `t` and `t2` or `p` and `pi`, stay separate
             for i, gate_line in enumerate(gate_body):
                 gm = rgxs["gate"].match(gate_line + ";")
                 glabel = gm[1]
-                gqubits = multi_replace(
+                gqubits = _openqasm_replace_tokens(
                     gm[4], {q: f"{{{q}}}" for q in sig_qubits}
                 )
                 if gm[3]:
                     # sub gate line is parametrized gate
-                    gparams = multi_replace(
+                    gparams = _openqasm_replace_tokens(
                         gm[3], {p: f"{{{p}}}" for p in sig_params}
                     )
                     gate_body[i] = f"{glabel}({gparams}) {gqubits};"
@@ -768,8 +761,15 @@ def parse_openqasm2_str(contents):
                 # custom gate -> resolve parameters and qubits and prepend
                 # the constituent gate lines to the main list
                 sig_params, sig_qubits, gate_body = custom_gates[label]
+                # bracket each argument so that an expression like `a+b`
+                # keeps its precedence inside the gate body
                 replacer = {
-                    **dict(zip(sig_params, to_clean_list(params, ","))),
+                    **{
+                        p: f"({v})"
+                        for p, v in zip(
+                            sig_params, _openqasm_split_top_level(params)
+                        )
+                    },
                     **dict(zip(sig_qubits, to_clean_list(qubits, ","))),
                 }
 
@@ -1028,7 +1028,11 @@ def parse_openqasm3_str(contents):
                         f"{len(sig_params)} parameters, got {len(params)}"
                     )
 
-                replacer_base = dict(zip(sig_params, params))
+                # bracket each argument so that an expression like `a+b`
+                # keeps its precedence inside the gate body
+                replacer_base = {
+                    p: f"({v})" for p, v in zip(sig_params, params)
+                }
                 resolved = [
                     _resolve_qubit_arg(q, sitemap, registers, env)
                     for q in qubits

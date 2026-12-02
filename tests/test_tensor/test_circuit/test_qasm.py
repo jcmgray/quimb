@@ -667,6 +667,63 @@ class TestCircuitQASM:
             "U3",
         ]
 
+    @pytest.mark.parametrize(
+        "gate_def, call, expected",
+        [
+            # a parameter name inside another
+            ("gate g(t, t2) a { rz(t2) a; }", "g(0.1, 0.7) q[0];", 0.7),
+            ("gate g(t2, t) a { rz(t2) a; }", "g(0.7, 0.1) q[0];", 0.7),
+            # a parameter name inside a constant
+            (
+                "gate g(p) a { rz(p + pi / 2) a; }",
+                "g(0.3) q[0];",
+                0.3 + np.pi / 2,
+            ),
+            # an argument expression keeps its precedence
+            ("gate g(t) a { rz(2 * t) a; }", "g(0.1 + 0.2) q[0];", 0.6),
+        ],
+    )
+    @pytest.mark.parametrize("version", [2, 3])
+    def test_custom_gate_param_substitution(
+        self, version, gate_def, call, expected
+    ):
+        if version == 2:
+            header = 'OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q[1];\n'
+            parse = qtn.Circuit.from_openqasm2_str
+        else:
+            header = 'OPENQASM 3.0;\ninclude "stdgates.inc";\nqubit[1] q;\n'
+            parse = qtn.Circuit.from_openqasm3_str
+        circ = parse(f"{header}{gate_def}\n{call}\n")
+        ((gate,),) = [circ.gates]
+        assert gate.label == "RZ"
+        assert tuple(gate.params) == pytest.approx((expected,))
+
+    def test_openqasm2_custom_gate_qubit_names_overlap(self):
+        circ = qtn.Circuit.from_openqasm2_str(
+            """
+        OPENQASM 2.0;
+        include "qelib1.inc";
+        qreg q[2];
+        gate g a, ab { x ab; }
+        g q[0], q[1];
+        """
+        )
+        assert [(g.label, g.qubits) for g in circ.gates] == [("X", (1,))]
+
+    def test_openqasm3_custom_gate_symbolic_expression_arg(self):
+        circ = qtn.Circuit.from_openqasm3_str(
+            """
+            OPENQASM 3.0;
+            include "stdgates.inc";
+            input float a;
+            qubit[1] q;
+            gate g(t) q { rz(2 * t) q; }
+            g(a + 0.1) q[0];
+            """
+        )
+        circ.set_params({"a": 0.2})
+        assert tuple(circ.gates[0].params) == pytest.approx((0.6,))
+
     def test_openqasm2_custom_nested_gates(self):
         circ = qtn.Circuit.from_openqasm2_str(
             """
