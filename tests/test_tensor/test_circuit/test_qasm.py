@@ -698,6 +698,60 @@ class TestCircuitQASM:
         assert gate.label == "RZ"
         assert tuple(gate.params) == pytest.approx((expected,))
 
+    @pytest.mark.parametrize(
+        "line",
+        ["input float a;", "const float c = 0.1;", "float b = 0.2;"],
+    )
+    def test_openqasm2_rejects_openqasm3_statements(self, line):
+        with pytest.raises(NotImplementedError, match="Unknown gate"):
+            qtn.Circuit.from_openqasm2_str(
+                f'OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q[1];\n{line}\n'
+            )
+
+    def test_openqasm2_custom_gate_wrong_number_of_params(self):
+        with pytest.raises(NotImplementedError, match="expected 2 param"):
+            qtn.Circuit.from_openqasm2_str(
+                """
+            OPENQASM 2.0;
+            include "qelib1.inc";
+            qreg q[1];
+            gate g(s, t) a { rz(s + t) a; }
+            g(0.1) q[0];
+            """
+            )
+
+    def test_openqasm2_custom_gate_register_broadcast(self):
+        circ = qtn.Circuit.from_openqasm2_str(
+            """
+        OPENQASM 2.0;
+        include "qelib1.inc";
+        qreg q[2];
+        qreg r[2];
+        gate g a, b { cx a, b; }
+        g q, r;
+        """
+        )
+        assert [(g.label, g.qubits) for g in circ.gates] == [
+            ("CX", (0, 2)),
+            ("CX", (1, 3)),
+        ]
+
+    def test_openqasm3_custom_gate_brace_on_next_line(self):
+        circ = qtn.Circuit.from_openqasm3_str(
+            """
+            OPENQASM 3.0;
+            include "stdgates.inc";
+            qubit[1] q;
+            gate g(t) a
+            {
+                rz(t) a;
+            }
+            g(0.3) q[0];
+            """
+        )
+        assert [g.label for g in circ.gates] == ["RZ"]
+        assert tuple(circ.gates[0].params) == pytest.approx((0.3,))
+
     def test_openqasm2_custom_gate_qubit_names_overlap(self):
         circ = qtn.Circuit.from_openqasm2_str(
             """

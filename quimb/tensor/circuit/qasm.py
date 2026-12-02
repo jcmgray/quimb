@@ -102,13 +102,6 @@ def parse_qsim_url(url, **kwargs):
     return parse_qsim_str(request.urlopen(url).read().decode(), **kwargs)
 
 
-def to_clean_list(s, delimiter):
-    """Split, strip and filter a string by a given character into a list."""
-    if s is None:
-        return []
-    return list(filter(None, (w.strip() for w in s.split(delimiter))))
-
-
 def _openqasm_replace_tokens(s, replacements):
     """Replace whole identifier-like tokens in an OpenQASM fragment."""
     if not replacements:
@@ -129,11 +122,11 @@ def get_openqasm2_regexes():
     return {
         "header": re.compile(r"(OPENQASM\s+2.0;)|(include\s+\"qelib1.inc\";)"),
         "qreg": re.compile(r"qreg\s+(\w+)\s*\[(\d+)\];"),
-        "gate": re.compile(r"(\w+)\s*(\((.+)\))?\s*(.*);"),
         "error": re.compile(r"^(reset|if|for)\b"),
         "ignore": re.compile(r"^(creg|measure|barrier)\b"),
         "gate_def": re.compile(r"^gate\s+"),
-        "gate_sig": re.compile(r"^gate\s+(\w+)\s*(\((.+)\))?\s*(.*)"),
+        "gate_sig": re.compile(r"^gate\s+(\w+)\s*(?:\((.*?)\))?\s*(.*?)\s*$"),
+        "gate": re.compile(r"(\w+)\s*(?:\((.*)\))?\s*(.*);"),
     }
 
 
@@ -634,14 +627,15 @@ def _broadcast_gate_qubits(resolved):
     ]
 
 
-def parse_openqasm2_str(contents):
-    """Parse the string contents of an OpenQASM 2.0 file. This shares the gate
-    aliasing, arithmetic expression evaluation and whole-register broadcasting
-    of the OpenQASM 3 parser. It does not support classical control flow and is
-    not guaranteed to check the full OpenQASM grammar.
+def _parse_openqasm(contents, version):
+    """Parse the string contents of an OpenQASM 2 or 3 program. Statements
+    that only exist in OpenQASM 3, such as ``input`` and classical
+    declarations, are only accepted when ``version == 3``.
     """
-    # define regular expressions for parsing
-    rgxs = get_openqasm2_regexes()
+    if version == 2:
+        rgxs = get_openqasm2_regexes()
+    else:
+        rgxs = get_openqasm3_regexes()
 
     # strip comments and normalize to one statement per line so that inline
     # comments, code following a block comment, and several statements on one
@@ -649,134 +643,216 @@ def parse_openqasm2_str(contents):
     contents = _strip_openqasm_comments(contents)
     contents = "\n".join(_split_openqasm_statements(contents))
 
-    # initialise number of qubits to zero and an empty list for gates
     sitemap = {}
     registers = {}
     gates = []
     custom_gates = {}
-    # openqasm 2 has no symbolic parameters, but an empty env lets the shared
-    # expression and qubit-resolution helpers be reused
     env = {}
+    inputs = []
+    symbols = {}
+    expressions = {}
     # only want to warn once about each ignored instruction
     warned = {}
 
-    # Process each line
+    def warn_once(op, msg=None):
+        if not warned.get(op, False):
+            warnings.warn(
+                msg or f"Unsupported operation ignored: {op}", SyntaxWarning
+            )
+            warned[op] = True
+
     lines = contents.split("\n")
     while lines:
         line = lines.pop(0).strip()
         if not line:
-            # blank line
             continue
         if rgxs["header"].match(line):
-            # ignore standard header lines
             continue
 
-        match = rgxs["qreg"].match(line)
+        # quantum register -> extend sites
+        if version == 2:
+            match = rgxs["qreg"].match(line)
+            if match:
+                name, size = match.groups()
+                size = int(size)
+        else:
+            match = rgxs["qubit"].match(line)
+            if match:
+                size_expr, name = match.groups()
+                size = (
+                    1
+                    if size_expr is None
+                    else int(_openqasm_eval_expr(size_expr, env))
+                )
         if match:
-            # quantum register -> extend sites
-            name, nq = match.groups()
-            registers[name] = tuple(
-                range(len(sitemap), len(sitemap) + int(nq))
-            )
+            registers[name] = tuple(range(len(sitemap), len(sitemap) + size))
             for i, q in enumerate(registers[name]):
                 sitemap[f"{name}[{i}]"] = q
             continue
+
+        if version == 3:
+            match = rgxs["input"].match(line)
+            if match:
+                (name,) = match.groups()
+                inputs.append(name)
+                env[name] = name
+                symbols[name] = name
+                continue
+
+            if rgxs["output"].match(line):
+                raise NotImplementedError(
+                    "Output declarations are unsupported."
+                )
+
+            match = rgxs["const"].match(line)
+            if match:
+                name, expr = match.groups()
+                env[name] = _openqasm_eval_expr(expr, env)
+                continue
+
+            match = rgxs["classical_decl"].match(line)
+            if match:
+                ctype, name, expr = match.groups()
+                if ctype == "bit" and expr is None:
+                    warn_once("bit")
+                elif expr is not None:
+                    if expr.lstrip().startswith("measure "):
+                        warn_once("measure")
+                    else:
+                        env[name] = _openqasm_eval_expr(expr, env)
+                continue
+
+            match = rgxs["array_decl"].match(line)
+            if match:
+                name, expr = match.groups()
+                env[name] = _openqasm_eval_expr(
+                    expr.replace("{", "[").replace("}", "]"), env
+                )
+                continue
+
+            match = rgxs["assign"].match(line)
+            if match:
+                name, expr = match.groups()
+                if expr.lstrip().startswith("measure "):
+                    warn_once("measure")
+                else:
+                    env[name] = _openqasm_eval_expr(expr, env)
+                continue
 
         match = rgxs["ignore"].match(line)
         if match:
             # certain operations we can just ignore and warn about
             (op,) = match.groups()
-            if not warned.get(op, False):
-                warnings.warn(
-                    f"Unsupported operation ignored: {op}", SyntaxWarning
-                )
-                warned[op] = True
+            if op == "gphase":
+                warn_once(op, "Unsupported operation ignored: global phase")
+            else:
+                warn_once(op)
             continue
 
-        if rgxs["error"].match(line):
-            # raise hard error for custom tate defns etc
+        if rgxs["error"].match(line) or (version == 3 and "@" in line):
             raise NotImplementedError(
                 f"The following instruction is not supported: {line}"
             )
 
         if rgxs["gate_def"].match(line):
-            # custom gate definition:
-            # first gather all lines involved in the gate definition
+            # custom gate definition: first gather all lines involved, the
+            # opening brace may be on a later line than the signature
             gate_lines = [line]
-            while True:
-                if "}" in line:
-                    # finished -> break
-                    break
-                else:
-                    # not finished -> need next line
-                    line = lines.pop(0)
-                    gate_lines.append(line)
+            opened = "{" in line
+            brace_count = line.count("{") - line.count("}")
+            while not opened or brace_count > 0:
+                line = lines.pop(0)
+                gate_lines.append(line)
+                opened = opened or "{" in line
+                brace_count += line.count("{") - line.count("}")
 
-            # then combine this full gate definition, without newlines
-            gate_body = "".join(gate_lines)
-            # separate the signature and body
-            gate_sig, gate_body = re.match(
-                r"(.*)\s*{(.*)}", gate_body
-            ).groups()
-
-            # parse the signature
+            gate_def = " ".join(gl.strip() for gl in gate_lines)
+            gate_sig, gate_body = re.match(r"(.*)\s*{(.*)}", gate_def).groups()
             match = rgxs["gate_sig"].match(gate_sig)
             label = match[1]
-            sig_params = to_clean_list(match[3], ",")
-            sig_qubits = to_clean_list(match[4], ",")
+            sig_params = _openqasm_split_top_level(match[2])
+            sig_qubits = _openqasm_split_top_level(match[3])
+            gate_body = _openqasm_split_top_level(gate_body, ";")
 
-            # break body only back into individual lines, include semicolons
-            gate_body = to_clean_list(gate_body, ";")
             # insert formatters for whole tokens only, so that names which
             # overlap, such as `t` and `t2` or `p` and `pi`, stay separate
             for i, gate_line in enumerate(gate_body):
                 gm = rgxs["gate"].match(gate_line + ";")
                 glabel = gm[1]
                 gqubits = _openqasm_replace_tokens(
-                    gm[4], {q: f"{{{q}}}" for q in sig_qubits}
+                    gm[3], {q: f"{{{q}}}" for q in sig_qubits}
                 )
-                if gm[3]:
-                    # sub gate line is parametrized gate
+                if gm[2]:
                     gparams = _openqasm_replace_tokens(
-                        gm[3], {p: f"{{{p}}}" for p in sig_params}
+                        gm[2], {p: f"{{{p}}}" for p in sig_params}
                     )
                     gate_body[i] = f"{glabel}({gparams}) {gqubits};"
                 else:
-                    # sub gate line is standard gate
                     gate_body[i] = f"{glabel} {gqubits};"
 
-            custom_gates[label] = sig_params, sig_qubits, gate_body
+            custom_gates[label] = (sig_params, sig_qubits, gate_body)
             continue
 
-        match = rgxs["gate"].search(line)
+        match = rgxs["gate"].match(line)
         if match:
-            # apply a gate
-            label, params, qubits = (
-                match.group(1),
-                match.group(3),
-                match.group(4),
-            )
+            label = match[1]
+            params = _openqasm_split_top_level(match[2])
+            qubits = _openqasm_split_top_level(match[3])
 
             if label in custom_gates:
                 # custom gate -> resolve parameters and qubits and prepend
                 # the constituent gate lines to the main list
                 sig_params, sig_qubits, gate_body = custom_gates[label]
+                if len(sig_params) != len(params):
+                    raise NotImplementedError(
+                        f"Custom gate {label} expected "
+                        f"{len(sig_params)} parameters, got {len(params)}"
+                    )
+
                 # bracket each argument so that an expression like `a+b`
                 # keeps its precedence inside the gate body
-                replacer = {
-                    **{
-                        p: f"({v})"
-                        for p, v in zip(
-                            sig_params, _openqasm_split_top_level(params)
-                        )
-                    },
-                    **dict(zip(sig_qubits, to_clean_list(qubits, ","))),
+                replacer_base = {
+                    p: f"({v})" for p, v in zip(sig_params, params)
                 }
+                resolved = [
+                    _resolve_qubit_arg(q, sitemap, registers, env)
+                    for q in qubits
+                ]
+                sizes = {
+                    len(q) for q in resolved if isinstance(q, (tuple, list))
+                }
+                if not sizes:
+                    qubit_calls = [tuple(qubits)]
+                else:
+                    if len(sizes) != 1:
+                        raise NotImplementedError(
+                            "Broadcasted gate args must use registers of "
+                            "equal length."
+                        )
+                    (size,) = sizes
+                    qubit_calls = [
+                        tuple(
+                            f"{token}[{i}]"
+                            if isinstance(value, (tuple, list))
+                            else token
+                            for token, value in zip(qubits, resolved)
+                        )
+                        for i in range(size)
+                    ]
 
-                # recurse by prepending the translated gate body
-                for gl in reversed(gate_body):
-                    lines.insert(0, gl.format(**replacer))
-
+                for call_qubits in reversed(qubit_calls):
+                    if len(sig_qubits) != len(call_qubits):
+                        raise NotImplementedError(
+                            f"Custom gate {label} expected "
+                            f"{len(sig_qubits)} qubits, "
+                            f"got {len(call_qubits)}"
+                        )
+                    replacer = {
+                        **replacer_base,
+                        **dict(zip(sig_qubits, map(str, call_qubits))),
+                    }
+                    for gl in reversed(gate_body):
+                        lines.insert(0, gl.format(**replacer))
                 continue
 
             # standard gate -> resolve aliases, parameters and qubits
@@ -784,16 +860,29 @@ def parse_openqasm2_str(contents):
             if label not in ALL_GATES:
                 raise NotImplementedError(f"Unknown gate: {label}")
 
-            params = tuple(
-                _openqasm_eval_expr(p, env)
-                for p in _openqasm_split_top_level(params)
-            )
+            raw_params = tuple(_openqasm_eval_expr(p, env) for p in params)
             resolved = [
-                _resolve_qubit_arg(q, sitemap, registers, env)
-                for q in _openqasm_split_top_level(qubits)
+                _resolve_qubit_arg(q, sitemap, registers, env) for q in qubits
             ]
-            for call_qubits in _broadcast_gate_qubits(resolved):
-                gates.append(Gate(label, params, call_qubits))
+            qubit_calls = _broadcast_gate_qubits(resolved)
+            parametrize = any(
+                not isinstance(p, numbers.Number) for p in raw_params
+            )
+            params = tuple(
+                float("nan") if not isinstance(p, numbers.Number) else p
+                for p in raw_params
+            )
+            for call_qubits in qubit_calls:
+                if parametrize:
+                    expressions[len(gates)] = raw_params
+                gates.append(
+                    Gate(
+                        label=label,
+                        params=params,
+                        qubits=call_qubits,
+                        parametrize=parametrize,
+                    )
+                )
             continue
 
         # if not covered by previous checks, simply raise
@@ -804,7 +893,32 @@ def parse_openqasm2_str(contents):
         "sitemap": sitemap,
         "gates": gates,
         "n_gates": len(gates),
+        "inputs": tuple(inputs),
+        "symbols": copy.copy(symbols),
+        "expressions": copy.copy(expressions),
     }
+
+
+def parse_openqasm2_str(contents):
+    """Parse the string contents of an OpenQASM 2.0 file. This shares the gate
+    aliasing, custom gates, arithmetic expression evaluation and whole-register
+    broadcasting of the OpenQASM 3 parser. It does not support classical
+    control flow and is not guaranteed to check the full OpenQASM grammar.
+
+    Parameters
+    ----------
+    contents : str
+        The OpenQASM 2 source code to parse.
+
+    Returns
+    -------
+    dict
+        A dictionary with entries ``"n"``, the total number of qubits,
+        ``"sitemap"``, the mapping from qubit names to indices, ``"gates"``,
+        the parsed sequence of :class:`Gate` objects, and ``"n_gates"``.
+    """
+    info = _parse_openqasm(contents, version=2)
+    return {k: info[k] for k in ("n", "sitemap", "gates", "n_gates")}
 
 
 def parse_openqasm2_file(fname, **kwargs):
@@ -859,261 +973,7 @@ def parse_openqasm3_str(contents):
         If the source contains an instruction that does not match the
         supported grammar subset.
     """
-    rgxs = get_openqasm3_regexes()
-    # strip comments and normalize to one statement per line so that inline
-    # comments, code following a block comment, and several statements on one
-    # line are all handled
-    contents = _strip_openqasm_comments(contents)
-    contents = "\n".join(_split_openqasm_statements(contents))
-
-    sitemap = {}
-    registers = {}
-    gates = []
-    custom_gates = {}
-    env = {}
-    inputs = []
-    symbols = {}
-    expressions = {}
-    warned = {}
-
-    lines = contents.split("\n")
-    while lines:
-        line = lines.pop(0).strip()
-        if not line:
-            continue
-        if rgxs["header"].match(line):
-            continue
-
-        match = rgxs["qubit"].match(line)
-        if match:
-            size_expr, name = match.groups()
-            size = (
-                1
-                if size_expr is None
-                else int(_openqasm_eval_expr(size_expr, env))
-            )
-            registers[name] = tuple(range(len(sitemap), len(sitemap) + size))
-            for i, q in enumerate(registers[name]):
-                sitemap[f"{name}[{i}]"] = q
-            continue
-
-        match = rgxs["input"].match(line)
-        if match:
-            (name,) = match.groups()
-            inputs.append(name)
-            env[name] = name
-            symbols[name] = name
-            continue
-
-        if rgxs["output"].match(line):
-            raise NotImplementedError("Output declarations are unsupported.")
-
-        match = rgxs["const"].match(line)
-        if match:
-            name, expr = match.groups()
-            env[name] = _openqasm_eval_expr(expr, env)
-            continue
-
-        match = rgxs["classical_decl"].match(line)
-        if match:
-            ctype, name, expr = match.groups()
-            if ctype == "bit" and expr is None:
-                if not warned.get("bit", False):
-                    warnings.warn(
-                        "Unsupported operation ignored: bit",
-                        SyntaxWarning,
-                    )
-                    warned["bit"] = True
-                continue
-            if expr is not None:
-                if expr.lstrip().startswith("measure "):
-                    if not warned.get("measure", False):
-                        warnings.warn(
-                            "Unsupported operation ignored: measure",
-                            SyntaxWarning,
-                        )
-                        warned["measure"] = True
-                    continue
-                env[name] = _openqasm_eval_expr(expr, env)
-            continue
-
-        match = rgxs["array_decl"].match(line)
-        if match:
-            name, expr = match.groups()
-            env[name] = _openqasm_eval_expr(
-                expr.replace("{", "[").replace("}", "]"), env
-            )
-            continue
-
-        match = rgxs["assign"].match(line)
-        if match:
-            name, expr = match.groups()
-            if expr.lstrip().startswith("measure "):
-                if not warned.get("measure", False):
-                    warnings.warn(
-                        "Unsupported operation ignored: measure",
-                        SyntaxWarning,
-                    )
-                    warned["measure"] = True
-                continue
-            env[name] = _openqasm_eval_expr(expr, env)
-            continue
-
-        if rgxs["ignore"].match(line):
-            op = rgxs["ignore"].match(line).group(1)
-            if not warned.get(op, False):
-                warnings.warn(
-                    "Unsupported operation ignored: global phase"
-                    if op == "gphase"
-                    else f"Unsupported operation ignored: {op}",
-                    SyntaxWarning,
-                )
-                warned[op] = True
-            continue
-
-        if rgxs["error"].match(line):
-            raise NotImplementedError(
-                f"The following instruction is not supported: {line}"
-            )
-
-        if "@" in line:
-            raise NotImplementedError(
-                f"The following instruction is not supported: {line}"
-            )
-
-        if rgxs["gate_def"].match(line):
-            gate_lines = [line]
-            brace_count = line.count("{") - line.count("}")
-            while brace_count > 0:
-                line = lines.pop(0)
-                gate_lines.append(line)
-                brace_count += line.count("{") - line.count("}")
-
-            gate_def = " ".join(gl.strip() for gl in gate_lines)
-            gate_sig, gate_body = re.match(r"(.*)\s*{(.*)}", gate_def).groups()
-            match = rgxs["gate_sig"].match(gate_sig)
-            label = match[1]
-            sig_params = _openqasm_split_top_level(match[2])
-            sig_qubits = _openqasm_split_top_level(match[3])
-            gate_body = _openqasm_split_top_level(gate_body, ";")
-
-            for i, gate_line in enumerate(gate_body):
-                gm = rgxs["gate"].match(gate_line + ";")
-                glabel = gm[1]
-                gqubits = _openqasm_replace_tokens(
-                    gm[3], {q: f"{{{q}}}" for q in sig_qubits}
-                )
-                if gm[2]:
-                    gparams = _openqasm_replace_tokens(
-                        gm[2], {p: f"{{{p}}}" for p in sig_params}
-                    )
-                    gate_body[i] = f"{glabel}({gparams}) {gqubits};"
-                else:
-                    gate_body[i] = f"{glabel} {gqubits};"
-
-            custom_gates[label] = (sig_params, sig_qubits, gate_body)
-            continue
-
-        match = rgxs["gate"].match(line)
-        if match:
-            label = match[1]
-            params = _openqasm_split_top_level(match[2])
-            qubits = _openqasm_split_top_level(match[3])
-
-            if label in custom_gates:
-                sig_params, sig_qubits, gate_body = custom_gates[label]
-                if len(sig_params) != len(params):
-                    raise NotImplementedError(
-                        f"Custom gate {label} expected "
-                        f"{len(sig_params)} parameters, got {len(params)}"
-                    )
-
-                # bracket each argument so that an expression like `a+b`
-                # keeps its precedence inside the gate body
-                replacer_base = {
-                    p: f"({v})" for p, v in zip(sig_params, params)
-                }
-                resolved = [
-                    _resolve_qubit_arg(q, sitemap, registers, env)
-                    for q in qubits
-                ]
-                sizes = {
-                    len(q) for q in resolved if isinstance(q, (tuple, list))
-                }
-                if not sizes:
-                    qubit_calls = [tuple(qubits)]
-                else:
-                    if len(sizes) != 1:
-                        raise NotImplementedError(
-                            "Broadcasted gate args must use registers of "
-                            "equal length."
-                        )
-                    (size,) = sizes
-                    qubit_calls = [
-                        tuple(
-                            f"{token}[{i}]"
-                            if isinstance(value, (tuple, list))
-                            else token
-                            for token, value in zip(qubits, resolved)
-                        )
-                        for i in range(size)
-                    ]
-
-                for call_qubits in reversed(qubit_calls):
-                    if len(sig_qubits) != len(call_qubits):
-                        raise NotImplementedError(
-                            f"Custom gate {label} expected "
-                            f"{len(sig_qubits)} qubits, "
-                            f"got {len(call_qubits)}"
-                        )
-                    replacer = {
-                        **replacer_base,
-                        **dict(zip(sig_qubits, map(str, call_qubits))),
-                    }
-                    for gl in reversed(gate_body):
-                        lines.insert(0, gl.format(**replacer))
-                continue
-
-            label = OPENQASM_GATE_ALIASES.get(label.lower(), label)
-            if label not in ALL_GATES:
-                raise NotImplementedError(f"Unknown gate: {label}")
-
-            raw_params = tuple(_openqasm_eval_expr(p, env) for p in params)
-            resolved = [
-                _resolve_qubit_arg(q, sitemap, registers, env) for q in qubits
-            ]
-            qubit_calls = _broadcast_gate_qubits(resolved)
-            parametrize = any(
-                not isinstance(p, numbers.Number) for p in raw_params
-            )
-            params = tuple(
-                float("nan") if not isinstance(p, numbers.Number) else p
-                for p in raw_params
-            )
-            for call_qubits in qubit_calls:
-                if parametrize:
-                    expressions[len(gates)] = raw_params
-                gates.append(
-                    Gate(
-                        label=label,
-                        params=params,
-                        qubits=call_qubits,
-                        parametrize=parametrize,
-                    )
-                )
-            continue
-
-        raise SyntaxError(f"{line}")
-
-    return {
-        "n": len(sitemap),
-        "sitemap": sitemap,
-        "gates": gates,
-        "n_gates": len(gates),
-        "inputs": tuple(inputs),
-        "symbols": copy.copy(symbols),
-        "expressions": copy.copy(expressions),
-    }
+    return _parse_openqasm(contents, version=3)
 
 
 def parse_openqasm3_file(fname, **kwargs):

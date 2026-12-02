@@ -80,7 +80,6 @@ from .qasm import (
     parse_qsim_file,
     parse_qsim_str,
     parse_qsim_url,
-    to_clean_list,
 )
 
 # pin canonical module path (pickle + Sphinx xref stability)
@@ -157,7 +156,6 @@ __all__ = (
     "rzz_param_gen",
     "sample_bitstring_from_prob_ndarray",
     "su4_gate_param_gen",
-    "to_clean_list",
     "u1_gate_param_gen",
     "u2_gate_param_gen",
     "u3_gate_param_gen",
