@@ -409,7 +409,7 @@ def _openqasm_eval_expr(expr, env):
             if node.id in env:
                 return env[node.id]
             raise NotImplementedError(
-                f"Unknown OpenQASM 3 identifier: {node.id}"
+                f"Unknown OpenQASM identifier: {node.id}"
             )
         if isinstance(node, ast.BinOp):
             lhs = _eval_node(node.left)
@@ -417,7 +417,7 @@ def _openqasm_eval_expr(expr, env):
             optype = type(node.op)
             if optype not in allowed_binary_ops:
                 raise NotImplementedError(
-                    f"Unsupported OpenQASM 3 operator: {optype.__name__}"
+                    f"Unsupported OpenQASM operator: {optype.__name__}"
                 )
             op, fn = allowed_binary_ops[optype]
             if _is_symbolic(lhs) or _is_symbolic(rhs):
@@ -432,7 +432,7 @@ def _openqasm_eval_expr(expr, env):
             optype = type(node.op)
             if optype not in allowed_unary_ops:
                 raise NotImplementedError(
-                    f"Unsupported OpenQASM 3 unary op: {optype.__name__}"
+                    f"Unsupported OpenQASM unary op: {optype.__name__}"
                 )
             op, fn = allowed_unary_ops[optype]
             if _is_symbolic(x):
@@ -443,12 +443,12 @@ def _openqasm_eval_expr(expr, env):
         if isinstance(node, ast.Call):
             if not isinstance(node.func, ast.Name):
                 raise NotImplementedError(
-                    "Unsupported OpenQASM 3 callable expression."
+                    "Unsupported OpenQASM callable expression."
                 )
             name = node.func.id
             if name not in allowed_fns:
                 raise NotImplementedError(
-                    f"Unsupported OpenQASM 3 function: {name}"
+                    f"Unsupported OpenQASM function: {name}"
                 )
             args = [_eval_node(a) for a in node.args]
             if any(_is_symbolic(a) for a in args):
@@ -459,14 +459,14 @@ def _openqasm_eval_expr(expr, env):
         if isinstance(node, ast.Compare):
             if len(node.ops) != 1 or len(node.comparators) != 1:
                 raise NotImplementedError(
-                    "Chained comparisons not supported in OpenQASM 3."
+                    "Chained comparisons not supported in OpenQASM."
                 )
             lhs = _eval_node(node.left)
             rhs = _eval_node(node.comparators[0])
             optype = type(node.ops[0])
             if optype not in allowed_compare_ops:
                 raise NotImplementedError(
-                    f"Unsupported OpenQASM 3 compare op: {optype.__name__}"
+                    f"Unsupported OpenQASM compare op: {optype.__name__}"
                 )
             op, fn = allowed_compare_ops[optype]
             if _is_symbolic(lhs) or _is_symbolic(rhs):
@@ -492,11 +492,11 @@ def _openqasm_eval_expr(expr, env):
                 )
             if not isinstance(value, (list, tuple)):
                 raise NotImplementedError(
-                    "Only OpenQASM 3 array-style values can be indexed."
+                    "Only OpenQASM array-style values can be indexed."
                 )
             return value[index]
         raise NotImplementedError(
-            f"Unsupported OpenQASM 3 expression node: {type(node).__name__}"
+            f"Unsupported OpenQASM expression node: {type(node).__name__}"
         )
 
     return _eval_node(tree.body)
@@ -741,7 +741,7 @@ def _parse_openqasm(contents, version):
 
         match = rgxs["ignore"].match(line)
         if match:
-            # certain operations we can just ignore and warn about
+            # ignore and warn once about unsupported operations
             (op,) = match.groups()
             if op == "gphase":
                 warn_once(op, "Unsupported operation ignored: global phase")
@@ -755,8 +755,7 @@ def _parse_openqasm(contents, version):
             )
 
         if rgxs["gate_def"].match(line):
-            # custom gate definition: first gather all lines involved, the
-            # opening brace may be on a later line than the signature
+            # gather gate definition lines, opening brace may be on later line
             gate_lines = [line]
             opened = "{" in line
             brace_count = line.count("{") - line.count("}")
@@ -774,8 +773,7 @@ def _parse_openqasm(contents, version):
             sig_qubits = _openqasm_split_top_level(match[3])
             gate_body = _openqasm_split_top_level(gate_body, ";")
 
-            # insert formatters for whole tokens only, so that names which
-            # overlap, such as `t` and `t2` or `p` and `pi`, stay separate
+            # replace whole tokens only, so overlapping names stay separate
             for i, gate_line in enumerate(gate_body):
                 gm = rgxs["gate"].match(gate_line + ";")
                 glabel = gm[1]
@@ -804,13 +802,17 @@ def _parse_openqasm(contents, version):
                 # the constituent gate lines to the main list
                 sig_params, sig_qubits, gate_body = custom_gates[label]
                 if len(sig_params) != len(params):
-                    raise NotImplementedError(
+                    raise ValueError(
                         f"Custom gate {label} expected "
                         f"{len(sig_params)} parameters, got {len(params)}"
                     )
+                if len(sig_qubits) != len(qubits):
+                    raise ValueError(
+                        f"Custom gate {label} expected "
+                        f"{len(sig_qubits)} qubits, got {len(qubits)}"
+                    )
 
-                # bracket each argument so that an expression like `a+b`
-                # keeps its precedence inside the gate body
+                # bracket each argument so expressions keep precedence in body
                 replacer_base = {
                     p: f"({v})" for p, v in zip(sig_params, params)
                 }
@@ -841,12 +843,6 @@ def _parse_openqasm(contents, version):
                     ]
 
                 for call_qubits in reversed(qubit_calls):
-                    if len(sig_qubits) != len(call_qubits):
-                        raise NotImplementedError(
-                            f"Custom gate {label} expected "
-                            f"{len(sig_qubits)} qubits, "
-                            f"got {len(call_qubits)}"
-                        )
                     replacer = {
                         **replacer_base,
                         **dict(zip(sig_qubits, map(str, call_qubits))),
@@ -885,7 +881,6 @@ def _parse_openqasm(contents, version):
                 )
             continue
 
-        # if not covered by previous checks, simply raise
         raise SyntaxError(f"{line}")
 
     return {
@@ -900,10 +895,11 @@ def _parse_openqasm(contents, version):
 
 
 def parse_openqasm2_str(contents):
-    """Parse the string contents of an OpenQASM 2.0 file. This shares the gate
-    aliasing, custom gates, arithmetic expression evaluation and whole-register
-    broadcasting of the OpenQASM 3 parser. It does not support classical
-    control flow and is not guaranteed to check the full OpenQASM grammar.
+    """Parse an OpenQASM 2.0 program from a string.
+
+    Shares the gate aliasing, custom gates, arithmetic expression evaluation,
+    and whole-register broadcasting of the OpenQASM 3 parser. Does not support
+    classical control flow and does not check the full OpenQASM grammar.
 
     Parameters
     ----------
@@ -913,9 +909,12 @@ def parse_openqasm2_str(contents):
     Returns
     -------
     dict
-        A dictionary with entries ``"n"``, the total number of qubits,
-        ``"sitemap"``, the mapping from qubit names to indices, ``"gates"``,
-        the parsed sequence of :class:`Gate` objects, and ``"n_gates"``.
+        A dictionary describing the circuit with the following entries:
+
+        - ``"n"``: total number of qubits.
+        - ``"sitemap"``: mapping from OpenQASM qubit names to qubit indices.
+        - ``"gates"``: parsed sequence of :class:`.Gate` objects.
+        - ``"n_gates"``: total number of parsed gates.
     """
     info = _parse_openqasm(contents, version=2)
     return {k: info[k] for k in ("n", "sitemap", "gates", "n_gates")}
@@ -954,7 +953,7 @@ def parse_openqasm3_str(contents):
 
         - ``"n"``: total number of qubits.
         - ``"sitemap"``: mapping from OpenQASM qubit names to qubit indices.
-        - ``"gates"``: parsed sequence of :class:`Gate` objects.
+        - ``"gates"``: parsed sequence of :class:`.Gate` objects.
         - ``"n_gates"``: total number of parsed gates.
         - ``"inputs"``: tuple of symbolic input names declared with
           ``input``.

@@ -684,7 +684,7 @@ class TestCircuitQASM:
         ],
     )
     @pytest.mark.parametrize("version", [2, 3])
-    def test_custom_gate_param_substitution(
+    def test_openqasm_custom_gate_param_substitution(
         self, version, gate_def, call, expected
     ):
         if version == 2:
@@ -694,7 +694,7 @@ class TestCircuitQASM:
             header = 'OPENQASM 3.0;\ninclude "stdgates.inc";\nqubit[1] q;\n'
             parse = qtn.Circuit.from_openqasm3_str
         circ = parse(f"{header}{gate_def}\n{call}\n")
-        ((gate,),) = [circ.gates]
+        (gate,) = circ.gates
         assert gate.label == "RZ"
         assert tuple(gate.params) == pytest.approx((expected,))
 
@@ -709,7 +709,7 @@ class TestCircuitQASM:
             )
 
     def test_openqasm2_custom_gate_wrong_number_of_params(self):
-        with pytest.raises(NotImplementedError, match="expected 2 param"):
+        with pytest.raises(ValueError, match="expected 2 param"):
             qtn.Circuit.from_openqasm2_str(
                 """
             OPENQASM 2.0;
