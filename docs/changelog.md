@@ -10,6 +10,7 @@ Release notes for `quimb`.
 - [`CircuitMPS`](#CircuitMPS): fix wrong local expectations and slightly worse truncation after a ``SWAP`` gate, caused by [`swap_sites_with_compress`](#TensorNetwork1DFlat.swap_sites_with_compress) not updating the orthogonality center with the default ``absorb="both"`` ({issue}`438`).
 - [`CircuitMPS.local_expectation`](#CircuitMPS.local_expectation): calling it with ``dtype``, or with ``convert_eager=False``, no longer gives wrong results for later gates and expectations.
 - [`gate_with_submpo`](#MatrixProductState.gate_with_submpo), [`gate_nonlocal`](#MatrixProductState.gate_nonlocal) and [`CircuitMPSLazy`](#CircuitMPSLazy): fix wrong results after compressing with a method that does not leave a canonical form, such as ``"projector"``, the ``"fit"`` methods, or with ``equalize_norms``.
+- [`MatrixProductState.measure`](#MatrixProductState.measure): with ``remove=True`` on the last site, ``info`` now records the right orthogonality center.
 
 ## v1.16.0 (2026-11-09)
 

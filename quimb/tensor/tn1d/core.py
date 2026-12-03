@@ -4262,6 +4262,10 @@ class MatrixProductState(TensorNetwork1DVector, TensorNetwork1DFlat):
                 tn[i].reindex_({tn.site_ind(i): tn.site_ind(i - 1)})
                 tn[i].retag_({tn.site_tag(i): tn.site_tag(i - 1)})
             tn._L = L - 1
+
+            # the center is the neighbour the projected site was absorbed into
+            center = min(site, L - 2)
+            info["cur_orthog"] = (center, center)
         else:
             # re-expand index, populating non-measured outcomes with zeros
             zeros = xp.zeros_like(t.data)

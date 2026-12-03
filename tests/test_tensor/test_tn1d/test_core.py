@@ -757,10 +757,12 @@ class TestMatrixProductState:
         psi = qtn.MPS_rand_state(10, 7, phys_dim=3, dtype=complex)
         if cur_orthog:
             psi.canonicalize_(cur_orthog)
+        info = {}
         outcome, psim = psi.measure(
             site,
             outcome=outcome,
             cur_orthog=cur_orthog,
+            info=info,
             renorm=renorm,
             remove=remove,
         )
@@ -774,6 +776,7 @@ class TestMatrixProductState:
         else:
             assert 0.0 < psim.H @ psim < 1.0
         new_can_cen = min(site, newL - 1)
+        assert info["cur_orthog"] == (new_can_cen, new_can_cen)
         t = psim[new_can_cen]
         if renorm:
             assert t.H @ t == pytest.approx(1.0)
