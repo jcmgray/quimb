@@ -1538,6 +1538,16 @@ class TensorNetwork1DFlat(TensorNetwork1D):
         """
         if canonize:
             self.canonicalize_(i, info=info, bra=bra)
+        else:
+            cur_orthog = info["cur_orthog"]
+            if isinstance(cur_orthog, Integral):
+                cur_orthog = (cur_orthog, cur_orthog)
+            if cur_orthog not in (None, "calc"):
+                # compressing the neighbours moves their norm into site i
+                info["cur_orthog"] = (
+                    min(*cur_orthog, i),
+                    max(*cur_orthog, i),
+                )
 
         if self.cyclic or i > 0:
             self.left_compress_site(i - 1, bra=bra, **compress_opts)

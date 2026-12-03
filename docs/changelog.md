@@ -12,6 +12,7 @@ Release notes for `quimb`.
 - [`gate_with_submpo`](#MatrixProductState.gate_with_submpo), [`gate_nonlocal`](#MatrixProductState.gate_nonlocal) and [`CircuitMPSLazy`](#CircuitMPSLazy): fix wrong results after compressing with a method that does not leave a canonical form, such as ``"projector"``, the ``"fit"`` methods, or with ``equalize_norms``.
 - [`MatrixProductState.measure`](#MatrixProductState.measure): with ``remove=True`` on the last site, ``info`` now records the right orthogonality center.
 - [`MatrixProductState.sample`](#MatrixProductState.sample), [`sample_configuration`](#MatrixProductState.sample_configuration), and [`measure`](#MatrixProductState.measure) with ``get="outcome"`` and not in place, only canonicalize a copy and no longer change a supplied ``info``.
+- [`compress_site`](#TensorNetwork1DFlat.compress_site) with ``canonize=False`` now updates the orthogonality center in ``info``.
 
 ## v1.16.0 (2026-11-09)
 

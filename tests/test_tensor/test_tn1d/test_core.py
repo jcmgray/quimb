@@ -336,6 +336,17 @@ class TestMatrixProductState:
         assert psi.bond_sizes() == [2, 4, 7, 7, 7, 7, 7, 7, 1]
         assert psi.calc_current_orthog_center() == (9, 9)
 
+    @pytest.mark.parametrize("site", [2, 4, 7])
+    def test_compress_site_no_canonize_updates_cur_orthog(self, site):
+        psi = qtn.MPS_rand_state(10, 7, seed=7)
+        psi.canonicalize_(4)
+        info = {"cur_orthog": (4, 4)}
+        psi.compress_site(site, canonize=False, info=info, max_bond=3)
+        cmin, cmax = info["cur_orthog"]
+        lo, hi = psi.calc_current_orthog_center()
+        # the recorded center must contain the actual one
+        assert cmin <= lo and hi <= cmax
+
     @pytest.mark.parametrize("method", ["svd", "svd:eig"])
     @pytest.mark.parametrize("form", ["left", "right", "raise"])
     def test_add_and_compress_mps(self, method, form):
