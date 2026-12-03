@@ -47,7 +47,8 @@ def test_compress_projector_zero_singular_values(canonize):
         psi, max_bond=2, method="projector", canonize=canonize
     )
     assert compressed.max_bond() == 2
-    assert compressed.distance_normalized(psi) == pytest.approx(0.0, abs=1e-8)
+    # the distance can't resolve below about sqrt(eps)
+    assert compressed.distance_normalized(psi) == pytest.approx(0.0, abs=1e-6)
 
 
 @requires_symmray
