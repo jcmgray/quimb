@@ -550,6 +550,52 @@ class TestTraceDistance:
             > 1 - 1e-10
         )
 
+    @pytest.mark.parametrize("phase", [1.0, np.exp(0.7j)])
+    def test_ket_same_unit_overlap_rounding(self, phase):
+        # squared overlap rounds above one
+        k = qu.ket([1.0, 5.0]) / np.sqrt(26.0)
+        td = qu.trace_distance(k, phase * k)
+        assert td == pytest.approx(0.0, abs=1e-15)
+
+    @pytest.mark.parametrize("t", [1e-9, 1e-12, 1e-4])
+    @pytest.mark.parametrize("phase", [1.0, np.exp(0.7j)])
+    def test_ket_nearby_states(self, t, phase):
+        k1 = qu.ket([1.0, 0.0])
+        k2 = phase * qu.ket([np.cos(t), np.sin(t)])
+        td = qu.trace_distance(k1, k2)
+        assert td == pytest.approx(np.sin(t), rel=1e-6, abs=0.0)
+
+    @pytest.mark.parametrize("t", [1e-9, 1e-12, 1e-4])
+    @pytest.mark.parametrize("seed", range(3))
+    def test_ket_nearby_states_complex(self, t, seed):
+        k1 = qu.rand_ket(8, seed=seed)
+        # random state orthogonal to k1
+        k_perp = qu.rand_ket(8, seed=seed + 100)
+        k_perp = k_perp - k1 * (k1.H @ k_perp)
+        k_perp = k_perp / qu.norm(k_perp, "fro")
+        k2 = np.exp(0.3j) * (np.cos(t) * k1 + np.sin(t) * k_perp)
+        td = qu.trace_distance(k1, k2)
+        # rounding in building k2 limits the accuracy at small t
+        assert td == pytest.approx(np.sin(t), rel=1e-3, abs=0.0)
+
+    @pytest.mark.parametrize("sparse1", [False, True])
+    @pytest.mark.parametrize("sparse2", [False, True])
+    def test_ket_sparse(self, sparse1, sparse2):
+        k1 = qu.rand_ket(32, seed=7)
+        k2 = qu.rand_ket(32, seed=8)
+        expected = qu.trace_distance(qu.dop(k1), qu.dop(k2))
+        if sparse1:
+            k1 = qu.sparse(k1)
+        if sparse2:
+            k2 = qu.sparse(k2)
+        assert qu.trace_distance(k1, k2) == pytest.approx(expected)
+
+    def test_ket_sparse_same(self):
+        k = qu.sparse(qu.ket([1.0, 5.0]) / np.sqrt(26.0))
+        assert qu.trace_distance(k, np.exp(0.7j) * k) == pytest.approx(
+            0.0, abs=1e-15
+        )
+
     @pytest.mark.parametrize("seed", range(5))
     def test_isherm_matches_svd(self, seed):
         p1 = qu.rand_rho(2**3, seed=seed)
