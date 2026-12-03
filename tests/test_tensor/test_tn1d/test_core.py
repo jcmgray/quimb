@@ -829,15 +829,22 @@ class TestMatrixProductState:
         assert Gpsi.distance_normalized(ref) == pytest.approx(0.0, abs=1e-6)
 
     @pytest.mark.parametrize(
-        "method", ["zipup-oversample", "fit-zipup", "fit-projector"]
+        "method, opts",
+        [
+            ("zipup-oversample", {}),
+            ("fit-zipup", {}),
+            ("fit-projector", {}),
+            ("srcmps", {"tn_fit": "zipup"}),
+            ("srcmps-oversample", {"tn_fit": "zipup"}),
+        ],
     )
-    def test_gate_non_local_methods(self, method):
+    def test_gate_non_local_methods(self, method, opts):
         # these compress the sub region, which has missing sites, so must
         # leave permuting the arrays to the end
         psi = qtn.MPS_rand_state(8, 3, dtype="complex128", seed=7)
         G = qu.rand_uni(8, seed=3)
         Gpsi = psi.gate_nonlocal(
-            G, where=(2, 4, 6), method=method, max_bond=32
+            G, where=(2, 4, 6), method=method, max_bond=32, **opts
         )
         assert Gpsi.distance_normalized(
             psi.gate(G, (2, 4, 6), contract=False)

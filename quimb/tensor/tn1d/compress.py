@@ -2629,11 +2629,16 @@ def tensor_network_1d_compress_srcmps(
                 seed=seed,
             )
         else:
+            # copy, so the caller's options are left unchanged
             if isinstance(tn_fit, str):
                 tn_fit = {"method": tn_fit}
+            else:
+                tn_fit = dict(tn_fit)
             tn_fit.setdefault("max_bond", max_bond)
             tn_fit.setdefault("cutoff", cutoff)
             tn_fit.setdefault("site_tags", site_tags)
+            # handled at the end
+            tn_fit.setdefault("permute_arrays", False)
             tn_fit = tensor_network_1d_compress(tn, **tn_fit)
 
     # treat the guess as the bra side
@@ -3364,8 +3369,11 @@ def tensor_network_1d_compress_fit(
                 seed=seed,
             )
         else:
+            # copy, so the caller's options are left unchanged
             if isinstance(tn_fit, str):
                 tn_fit = {"method": tn_fit}
+            else:
+                tn_fit = dict(tn_fit)
             tn_fit.setdefault("max_bond", current_bond_dim)
             tn_fit.setdefault("cutoff", cutoff)
             tn_fit.setdefault("site_tags", site_tags)

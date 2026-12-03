@@ -759,6 +759,16 @@ def test_tn_fit(method):
     np.testing.assert_allclose(a.to_dense(), b.to_dense())
 
 
+@pytest.mark.parametrize("method", ["srcmps", "fit"])
+def test_tn_fit_options_left_unchanged(method):
+    psi = qtn.MPS_rand_state(6, 4, seed=7)
+    tn_fit = {"method": "zipup"}
+    qtn.tensor_network_1d_compress(
+        psi, max_bond=3, method=method, tn_fit=tn_fit
+    )
+    assert tn_fit == {"method": "zipup"}
+
+
 def test_fit_single_sweep_cutoff_only():
     mps = qtn.MPS_rand_state(8, 7, seed=1)
     mpo = qtn.MPO_rand_herm(8, 3, seed=2)

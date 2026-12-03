@@ -13,7 +13,8 @@ Release notes for `quimb`.
 - [`MatrixProductState.measure`](#MatrixProductState.measure): with ``remove=True`` on the last site, ``info`` now records the right orthogonality center.
 - [`MatrixProductState.sample`](#MatrixProductState.sample), [`sample_configuration`](#MatrixProductState.sample_configuration), and [`measure`](#MatrixProductState.measure) with ``get="outcome"`` and not in place, only canonicalize a copy and no longer change a supplied ``info``.
 - [`compress_site`](#TensorNetwork1DFlat.compress_site) with ``canonize=False`` now updates the orthogonality center in ``info``.
-- [`gate_nonlocal`](#MatrixProductState.gate_nonlocal) and [`gate_with_submpo`](#MatrixProductState.gate_with_submpo) now work with the ``"zipup-oversample"``, ``"zipup-first"``, ``"fit-zipup"`` and ``"fit-projector"`` methods.
+- [`gate_nonlocal`](#MatrixProductState.gate_nonlocal) and [`gate_with_submpo`](#MatrixProductState.gate_with_submpo) now work with the ``"zipup-oversample"``, ``"zipup-first"``, ``"fit-zipup"`` and ``"fit-projector"`` methods, and with the ``"srcmps"`` methods given a ``tn_fit`` to compress.
+- [`tensor_network_1d_compress`](#tensor_network_1d_compress): the ``"fit"`` and ``"srcmps"`` methods no longer modify a ``tn_fit`` dict passed in.
 - [`tensor_network_ag_compress_projector`](#tensor_network_ag_compress_projector): no longer gives NaNs when a bond has zero singular values. Its ``smudge`` now defaults to ``None``, so simple update canonization uses its own nonzero default.
 
 ## v1.16.0 (2026-11-09)
