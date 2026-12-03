@@ -4176,7 +4176,8 @@ class MatrixProductState(TensorNetwork1DVector, TensorNetwork1DFlat):
         info : dict, optional
             If given, will be used to infer and store various extra
             information. Currently the key "cur_orthog" is used to store the
-            current orthogonality center.
+            current orthogonality center. It is updated to describe the
+            measured state, unless only the outcome is returned from a copy.
         get : {None, 'outcome'}, optional
             If ``'outcome'``, simply return the outcome, and don't perform any
             projection.
@@ -4201,6 +4202,9 @@ class MatrixProductState(TensorNetwork1DVector, TensorNetwork1DFlat):
             raise ValueError("Not supported on cyclic MPS yet.")
 
         tn = self if inplace else self.copy()
+        if not inplace and get == "outcome":
+            # the measured copy is discarded, so info still describes self
+            info = info.copy()
         L = tn.L
         d = self.phys_dim(site)
 
@@ -4295,9 +4299,9 @@ class MatrixProductState(TensorNetwork1DVector, TensorNetwork1DFlat):
             probability distributions are always converted to numpy arrays, for
             consistency.
         info : dict, optional
-            If given, will be used to infer and store various extra
-            information. Currently the key "cur_orthog" is used to store the
-            current orthogonality center.
+            If given, the key "cur_orthog" is used to find the current
+            orthogonality center. It is not changed, since only a copy of
+            this MPS is canonicalized.
         """
         # array namespace
         xp = self.get_namespace()
@@ -4318,7 +4322,8 @@ class MatrixProductState(TensorNetwork1DVector, TensorNetwork1DFlat):
         # if seed is already a generator this simply returns it
         rng = rxp.random.default_rng(seed)
 
-        # right canonicalize
+        # right canonicalize a copy, leaving info to describe self
+        info = {} if info is None else info.copy()
         psi = self.canonicalize(0, info=info)
 
         config = []
@@ -4364,9 +4369,9 @@ class MatrixProductState(TensorNetwork1DVector, TensorNetwork1DFlat):
             probability distributions are always converted to numpy arrays, for
             consistency.
         info : dict, optional
-            If given, will be used to infer and store various extra
-            information. Currently the key "cur_orthog" is used to store the
-            current orthogonality center.
+            If given, the key "cur_orthog" is used to find the current
+            orthogonality center. It is not changed, since only a copy of
+            this MPS is canonicalized.
 
         Yields
         ------
@@ -4376,8 +4381,8 @@ class MatrixProductState(TensorNetwork1DVector, TensorNetwork1DFlat):
             The probability of this configuration.
         """
 
-        if info is None:
-            info = {}
+        # info describes self, so track the canonical copy separately
+        info = {} if info is None else info.copy()
 
         # do right canonicalization once (supplying info avoids re-performing)
         psi0 = self.canonicalize(0, info=info)

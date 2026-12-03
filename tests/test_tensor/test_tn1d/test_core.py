@@ -851,6 +851,24 @@ class TestMatrixProductState:
             ).contract()
         ) ** 2 == pytest.approx(omega)
 
+    @pytest.mark.parametrize(
+        "sample",
+        [
+            lambda psi, info: psi.sample_configuration(seed=1, info=info),
+            lambda psi, info: list(psi.sample(2, seed=1, info=info)),
+            lambda psi, info: psi.measure(1, get="outcome", info=info),
+        ],
+        ids=["sample_configuration", "sample", "measure"],
+    )
+    def test_sampling_copy_leaves_info(self, sample):
+        # only a copy is canonicalized, so info must still describe psi
+        psi = qtn.MPS_rand_state(7, 4, seed=7)
+        psi.canonicalize_(4)
+        info = {"cur_orthog": (4, 4)}
+        sample(psi, info)
+        assert info["cur_orthog"] == (4, 4)
+        assert psi.calc_current_orthog_center() == (4, 4)
+
     def test_sample_seed(self):
         psi = qtn.MPS_rand_state(10, 7)
         configs = [
