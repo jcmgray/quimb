@@ -2,6 +2,12 @@
 
 Release notes for `quimb`.
 
+## v1.16.1 (unreleased)
+
+### Bug fixes (1.16.1)
+
+- [`CircuitBase.from_openqasm2_str`](#CircuitBase.from_openqasm2_str) now substitutes custom gate parameters and qubits by whole name, so overlapping names no longer give wrong values or errors. Expression arguments to custom gates also keep their precedence in both OpenQASM parsers ({issue}`437`).
+
 ## v1.16.0 (2026-11-09)
 
 ### Breaking changes (1.16.0)

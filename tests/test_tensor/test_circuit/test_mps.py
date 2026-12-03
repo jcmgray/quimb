@@ -170,7 +170,7 @@ class TestCircuitMPS:
         circ = qtn.CircuitMPS(3)
         circ.h(0)
         with pytest.raises(NotImplementedError):
-            circ.uni
+            _ = circ.uni
 
     def test_compute_marginal_matches_exact(self):
         rng = np.random.default_rng(42)
@@ -435,7 +435,7 @@ class TestCircuitMPSLazy:
     @pytest.mark.parametrize("sweep_reverse", [False, True])
     def test_lazymps_local_expectation(self, sweep_reverse):
         circ = qtn.CircuitMPSLazy(
-            3, compress_opts=dict(sweep_reverse=sweep_reverse)
+            3, compress_opts={"sweep_reverse": sweep_reverse}
         )
         circ.h(0)
         circ.cx(0, 1)
@@ -459,7 +459,7 @@ class TestCircuitMPSLazy:
         gates = random_lattice_gates(10, num_layers=2, seed=1234)
 
         circ = qtn.CircuitMPSLazy(
-            10, max_bond=32, compress_opts=dict(sweep_reverse=sweep_reverse)
+            10, max_bond=32, compress_opts={"sweep_reverse": sweep_reverse}
         )
         circ.apply_gates(gates)
         bond_32_fidelity = circ.fidelity_estimate()
@@ -467,7 +467,7 @@ class TestCircuitMPSLazy:
         assert bond_32_fidelity == pytest.approx(1.0)
 
         circ = qtn.CircuitMPSLazy(
-            10, max_bond=8, compress_opts=dict(sweep_reverse=sweep_reverse)
+            10, max_bond=8, compress_opts={"sweep_reverse": sweep_reverse}
         )
         circ.apply_gates(gates)
         bond_8_fidelity = circ.fidelity_estimate()
