@@ -814,6 +814,30 @@ class TestMatrixProductState:
         ref = psi.gate(qu.qarray(G).T, where, contract=False)
         assert Gpsi.distance_normalized(ref) == pytest.approx(0.0, abs=1e-6)
 
+    @pytest.mark.parametrize(
+        "method, opts",
+        [
+            ("direct", {}),
+            ("dm", {"sweep_reverse": True}),
+            ("dm", {"equalize_norms": True}),
+            ("projector", {}),
+            # three sweeps, ending with a left to right one
+            ("fit", {"max_iterations": 3}),
+        ],
+    )
+    def test_gate_non_local_updates_cur_orthog(self, method, opts):
+        psi = qtn.MPS_rand_state(9, 4, seed=7)
+        psi.canonicalize_(0)
+        info = {"cur_orthog": (0, 0)}
+        G = qu.rand_uni(8, seed=3)
+        psi.gate_nonlocal_(
+            G, (2, 4, 6), method=method, max_bond=3, info=info, **opts
+        )
+        cmin, cmax = info["cur_orthog"]
+        lo, hi = psi.calc_current_orthog_center()
+        # the recorded center must contain the actual one
+        assert cmin <= lo and hi <= cmax
+
     def test_sample_configuration(self):
         psi = qtn.MPS_rand_state(10, 7)
         config, omega = psi.sample_configuration()

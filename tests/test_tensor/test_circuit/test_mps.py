@@ -502,6 +502,23 @@ class TestCircuitMPSLazy:
         else:
             assert circ.gate_opts["info"]["cur_orthog"] == (0, 0)
 
+    @pytest.mark.parametrize("method", ["dm", "projector"])
+    def test_lazymps_local_expectation_any_method(self, method):
+        # 'projector' does not leave the state in canonical form
+        N = 6
+        rng = np.random.default_rng(0)
+        gates = [("RY", rng.normal(), q) for q in range(N)]
+        for _ in range(10):
+            i, j = map(int, rng.choice(N, 2, replace=False))
+            gates.extend([("CX", i, j), ("RY", rng.normal(), i)])
+        circ = qtn.CircuitMPSLazy.from_gates(gates, method=method)
+        ref = qtn.CircuitMPS.from_gates(gates)
+        ZZ = qu.pauli("Z") & qu.pauli("Z")
+        for i in range(N - 1):
+            assert circ.local_expectation(ZZ, (i, i + 1)) == pytest.approx(
+                ref.local_expectation(ZZ, (i, i + 1)), abs=1e-8
+            )
+
     def test_lazymps_fidelity_with_dense(self):
         rng = np.random.default_rng(42)
         N = 6

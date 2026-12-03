@@ -3760,6 +3760,41 @@ _TN1D_COMPRESS_METHODS = {
 }
 
 
+# the fit methods are left out, since where their center ends up depends on
+# the direction of the last sweep they make
+_TN1D_CANONICAL_COMPRESS_METHODS = frozenset(_TN1D_COMPRESS_METHODS) - {
+    "fit",
+    "fit-zipup",
+    "fit-projector",
+}
+
+
+def is_canonical_1d_compress(method, *, equalize_norms=False):
+    """Whether compressing with ``method``, via
+    :func:`tensor_network_1d_compress`, is sure to leave the output in right
+    canonical form, with the orthogonality center at the first site, or in
+    left canonical form, with the center at the last site, if
+    ``sweep_reverse=True``. This holds for the 1D specific methods, apart
+    from the fit methods, but not for the arbitrary geometry methods or a
+    callable.
+
+    Parameters
+    ----------
+    method : str or callable
+        The compression method.
+    equalize_norms : bool or float, optional
+        The ``equalize_norms`` option of the compression. Equalizing the norms
+        scales the isometries, so the output is no longer canonical.
+
+    Returns
+    -------
+    bool
+    """
+    if equalize_norms:
+        return False
+    return method in _TN1D_CANONICAL_COMPRESS_METHODS
+
+
 _TN1D_COMPRESS_DEFAULT_CUTOFFS = {
     # choose from compress method, svd:rand by default
     "sdcr": "auto",

@@ -2510,7 +2510,10 @@ class MatrixProductState(TensorNetwork1DVector, TensorNetwork1DFlat):
         -------
         MatrixProductState
         """
-        from .compress import tensor_network_1d_compress
+        from .compress import (
+            is_canonical_1d_compress,
+            tensor_network_1d_compress,
+        )
 
         psi = self if inplace else self.copy()
 
@@ -2550,7 +2553,11 @@ class MatrixProductState(TensorNetwork1DVector, TensorNetwork1DFlat):
             **compress_opts,
         )
 
-        if compress_opts.get("sweep_reverse", False):
+        equalize_norms = compress_opts.get("equalize_norms", False)
+        if not is_canonical_1d_compress(method, equalize_norms=equalize_norms):
+            # only the compressed region can have lost its canonical form
+            info["cur_orthog"] = (si, sf)
+        elif compress_opts.get("sweep_reverse", False):
             info["cur_orthog"] = (sf, sf)
         else:
             info["cur_orthog"] = (si, si)
