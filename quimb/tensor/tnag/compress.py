@@ -28,7 +28,7 @@ def tensor_network_ag_compress_projector(
     canonize=True,
     canonize_opts=None,
     power=1.0,
-    smudge=0.0,
+    smudge=None,
     lazy=False,
     equalize_norms=False,
     optimize="auto-hq",
@@ -71,9 +71,12 @@ def tensor_network_ag_compress_projector(
     power : float, optional
         Condition the messages with this power during BP iteration, if
         ``canonize='bp'``.
-    smudge : float, optional
-        Add this relative value to the message spectra during BP iteration,
-        if ``canonize='bp'``.
+    smudge : float or None, optional
+        Add this relative value to the gauge spectra when canonizing with
+        simple update, or to the message spectra during BP iteration if
+        ``canonize='bp'``. If ``None``, use the default of each, which for
+        simple update is nonzero, so that bonds with zero singular values do
+        not give a division by zero.
     lazy : bool, optional
         Whether to leave the computed projectors uncontracted, default: False.
     optimize : str, optional
@@ -132,7 +135,8 @@ def tensor_network_ag_compress_projector(
 
         canonize_opts = ensure_dict(canonize_opts)
         canonize_opts.setdefault("power", power)
-        canonize_opts.setdefault("smudge", smudge)
+        if smudge is not None:
+            canonize_opts.setdefault("smudge", smudge)
         canonize_opts.setdefault("optimize", optimize)
         canonize_opts.setdefault("max_iterations", 5)
         canonize_opts.setdefault("tol", 0.0)
@@ -146,7 +150,8 @@ def tensor_network_ag_compress_projector(
         # optionally precondition the uncontracted network
         canonize_opts = ensure_dict(canonize_opts)
         canonize_opts.setdefault("power", power)
-        canonize_opts.setdefault("smudge", smudge)
+        if smudge is not None:
+            canonize_opts.setdefault("smudge", smudge)
         gauges = canonize_opts.pop("gauges", {})
 
         if canonize == "layered":
