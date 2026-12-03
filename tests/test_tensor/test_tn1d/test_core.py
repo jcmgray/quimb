@@ -707,6 +707,18 @@ class TestMatrixProductState:
         )
         assert psi_compressed.max_bond() == 1
 
+    @pytest.mark.parametrize("absorb", ["both", "left", "right"])
+    @pytest.mark.parametrize("cur_orthog", [0, 2, 3, 4, 6])
+    def test_swap_sites_updates_cur_orthog(self, absorb, cur_orthog):
+        psi = qtn.MPS_rand_state(7, 3, seed=42)
+        psi.canonicalize_(cur_orthog)
+        info = {"cur_orthog": (cur_orthog, cur_orthog)}
+        psi.swap_sites_with_compress_(2, 3, info=info, absorb=absorb)
+        cmin, cmax = info["cur_orthog"]
+        lo, hi = psi.calc_current_orthog_center()
+        # the recorded center must contain the actual one
+        assert cmin <= lo and hi <= cmax
+
     def test_swap_gating(self):
         psi0 = qtn.MPS_rand_state(20, 5)
         CNOT = qu.controlled("not")

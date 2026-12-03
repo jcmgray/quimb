@@ -1794,8 +1794,8 @@ class TensorNetwork1DFlat(TensorNetwork1D):
         elif absorb == "right":
             info["cur_orthog"] = (j, j)
         else:
-            # e.g. absorb="both" (the default): neither tensor is an isometry
-            # any more, the center is now spread over both sites
+            # absorb="both": neither site is an isometry, so the center is
+            # (i, j)
             info["cur_orthog"] = (i, j)
 
         return tn
