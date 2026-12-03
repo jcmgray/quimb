@@ -1225,6 +1225,7 @@ def tensor_network_1d_compress_zipup_oversample(
         canonize=canonize,
         cutoff_mode=cutoff_mode_oversample,
         optimize=optimize,
+        permute_arrays=False,  # handle after direct sweep
         sweep_reverse=True,
         equalize_norms=equalize_norms,
         contract_opts=contract_opts,
@@ -3369,6 +3370,8 @@ def tensor_network_1d_compress_fit(
             tn_fit.setdefault("cutoff", cutoff)
             tn_fit.setdefault("site_tags", site_tags)
             tn_fit.setdefault("optimize", optimize)
+            # handled after fitting
+            tn_fit.setdefault("permute_arrays", False)
             tn_fit = tensor_network_1d_compress(tns[0], **tn_fit)
             # we generated it so we can always do inplace fitting
             inplace_fit = True
