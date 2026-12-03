@@ -8,6 +8,7 @@ Release notes for `quimb`.
 
 - [`CircuitBase.from_openqasm2_str`](#CircuitBase.from_openqasm2_str) now substitutes custom gate parameters and qubits by whole name, so overlapping names no longer give wrong values or errors. Expression arguments to custom gates also keep their precedence in both OpenQASM parsers ({issue}`437`).
 - [`CircuitMPS`](#CircuitMPS): fix wrong local expectations and slightly worse truncation after a ``SWAP`` gate, caused by [`swap_sites_with_compress`](#TensorNetwork1DFlat.swap_sites_with_compress) not updating the orthogonality center with the default ``absorb="both"`` ({issue}`438`).
+- [`CircuitMPS.local_expectation`](#CircuitMPS.local_expectation): calling it with ``dtype``, or with ``convert_eager=False``, no longer gives wrong results for later gates and expectations.
 
 ## v1.16.0 (2026-11-09)
 

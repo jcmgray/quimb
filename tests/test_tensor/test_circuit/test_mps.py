@@ -219,6 +219,29 @@ class TestCircuitMPS:
             ce.local_expectation(ZZ, (1, 2)), abs=1e-10
         )
 
+    @pytest.mark.parametrize(
+        "circ_opts, expec_opts",
+        [({}, {"dtype": "complex128"}), ({"convert_eager": False}, {})],
+    )
+    def test_local_expectation_on_copy_keeps_info(self, circ_opts, expec_opts):
+        # these options compute the expectation on a copy of the state, which
+        # must not move the orthogonality center recorded for the state
+        gates = [
+            *(("RY", 0.3 + 0.4 * q, q) for q in range(3)),
+            ("CX", 0, 1),
+            ("CX", 1, 2),
+        ]
+        ce = qtn.Circuit.from_gates(gates)
+        cm = qtn.CircuitMPS.from_gates(gates, **circ_opts)
+        cm.local_expectation(qu.pauli("Z"), 0, **expec_opts)
+        for gate in [("CX", 0, 1), ("RX", 0.7, 0)]:
+            ce.apply_gate(*gate)
+            cm.apply_gate(*gate)
+        ZZ = qu.pauli("Z") & qu.pauli("Z")
+        assert cm.local_expectation(ZZ, (0, 1)) == pytest.approx(
+            ce.local_expectation(ZZ, (0, 1)), abs=1e-10
+        )
+
     def test_sample_chaotic_matches_exact(self):
         # conditioned on the uniformly sampled qubit, the GHZ marginal is a
         # delta distribution, so the sample stream is pinned by the seed alone

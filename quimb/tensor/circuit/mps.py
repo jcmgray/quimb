@@ -551,9 +551,12 @@ class CircuitMPS(CircuitBase):
                 + ", ".join(map(str, unsupported))
             )
 
+        info = self.gate_opts["info"]
         if dtype is not None or not self.convert_eager:
             psi = self._psi.copy()
             self._maybe_convert(psi, dtype)
+            # moving the center of the copy must not change the shared info
+            info = info.copy()
         else:
             psi = self._psi
 
@@ -561,7 +564,7 @@ class CircuitMPS(CircuitBase):
             G,
             where,
             normalized=normalized,
-            info=self.gate_opts["info"],
+            info=info,
             **contract_opts,
         )
 
