@@ -6,7 +6,7 @@ import collections
 import functools
 import itertools
 import numbers
-from math import cos, log, log2, pi, sin, sqrt
+from math import cos, log, log2, pi, sin
 
 import numpy as np
 import numpy.linalg as nla
@@ -100,8 +100,8 @@ def purify(rho):
     evals, vs = eigh(rho)
     evals = np.sqrt(np.clip(evals, 0, 1))
     psi = np.zeros(shape=(d**2, 1), dtype=complex)
-    for i, evals in enumerate(evals.flat):
-        psi += evals * kron(vs[:, [i]], basis_vec(i, d))
+    for i, e in enumerate(evals.flat):
+        psi += e * kron(vs[:, [i]], basis_vec(i, d))
     return qu(psi)
 
 
@@ -996,9 +996,7 @@ def quantum_discord(
         method=method,
         bounds=((0, pi), (0, 2 * pi)),
         tol=tol,
-        options=dict(
-            maxiter=maxiter,
-        ),
+        options={"maxiter": maxiter},
     )
     if opt.success:
         return opt.fun
@@ -1016,14 +1014,22 @@ def trace_distance(p1, p2, isherm=True):
         =
         \frac{1}{2} \left| \rho - \sigma \right|_\mathrm{tr}
 
-    If two wavefunctions are supplied the trace distance will be computed via
-    the more efficient expression:
+    If two normalized wavefunctions are supplied the trace distance will be
+    computed via the more efficient expression:
 
     .. math::
 
         \delta(|\psi\rangle\langle\psi|, |\phi\rangle\langle\phi|)
         =
-        \sqrt{1 - \langle \psi | \phi \rangle^2}
+        \sqrt{1 - |\langle \psi | \phi \rangle|^2}
+        =
+        \frac{1}{2}
+        \left\| \psi - \phi' \right\|
+        \left\| \psi + \phi' \right\|
+
+    where :math:`\phi'` is :math:`\phi` with its phase chosen so that
+    :math:`\langle \psi | \phi' \rangle` is real and non-negative. The
+    second form avoids the loss of precision when the overlap is close to one.
 
     Parameters
     ----------
@@ -1044,7 +1050,18 @@ def trace_distance(p1, p2, isherm=True):
 
     # If both are pure kets then special case
     if (not p1_is_op) and (not p2_is_op):
-        return sqrt(1 - expec(p1, p2))
+        if issparse(p1) and issparse(p2):
+            overlap = dot(dag(p1), p2)[0, 0]
+        else:
+            p1, p2 = (
+                np.asarray(p.toarray() if issparse(p) else p).ravel()
+                for p in (p1, p2)
+            )
+            overlap = np.vdot(p1, p2)
+        if overlap != 0:
+            # align the phase of p2 with p1
+            p2 = p2 * (overlap.conjugate() / abs(overlap))
+        return float(norm(p1 - p2, "fro") * norm(p1 + p2, "fro") / 2)
 
     # Otherwise do full calculation
     return 0.5 * norm(
@@ -1154,7 +1171,7 @@ def decomp(a, fn, fn_args, fn_d, nmlz_func, mode="p", tol=1e-3):
         for x, cff in names_cffs.items():
             if abs(cff) < tol:
                 break
-            dps = int(round(0.5 - np.log10(1.001 * tol)))  # decimal places
+            dps = round(0.5 - np.log10(1.001 * tol))  # decimal places
             print(x, "{: .{prec}f}".format(cff, prec=dps))
     # Return full calculation
     if "c" in mode:
@@ -1264,9 +1281,9 @@ def pauli_correlations(
 
     if sum_abs:
         if precomp_func:
-            return lambda p: sum((abs(corr(p)) for corr in gen_corr_list()))
+            return lambda p: sum(abs(corr(p)) for corr in gen_corr_list())
 
-        return sum((abs(corr) for corr in gen_corr_list()))
+        return sum(abs(corr) for corr in gen_corr_list())
 
     return tuple(gen_corr_list())
 
