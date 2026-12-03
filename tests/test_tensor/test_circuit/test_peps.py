@@ -240,8 +240,8 @@ class TestCircuitPEPSSimpleUpdate:
         _ = circ.psi
         _ = circ.psi
         assert set(circ.gauges) == set(before)
-        for k in before:
-            assert_allclose(np.asarray(circ.gauges[k]), before[k])
+        for k, v in before.items():
+            assert_allclose(np.asarray(circ.gauges[k]), v)
 
     def test_controlled_and_exact_methods_raise(self):
         edges = [(0, 1), (1, 2)]
@@ -262,7 +262,7 @@ class TestCircuitPEPSSimpleUpdate:
         with pytest.raises(NotImplementedError):
             circ.compute_marginal((0,))
         with pytest.raises(NotImplementedError):
-            circ.uni
+            _ = circ.uni
         # a two-qubit gate off any declared edge is rejected
         with pytest.raises(ValueError):
             circ.apply_gates([qtn.Gate("CZ", params=(), qubits=[0, 2])])

@@ -146,17 +146,17 @@ class TestCircuitGates:
             ("h", 2),
         ]
         cnorm = qtn.Circuit.from_gates(
-            ops, gate_opts=dict(contract="split-gate")
+            ops, gate_opts={"contract": "split-gate"}
         )
         assert cnorm.psi.max_bond() == 4
 
         cswap = qtn.Circuit.from_gates(
-            ops, gate_opts=dict(contract="swap-split-gate")
+            ops, gate_opts={"contract": "swap-split-gate"}
         )
         assert cswap.psi.max_bond() == 4
 
         cauto = qtn.Circuit.from_gates(
-            ops, gate_opts=dict(contract="auto-split-gate")
+            ops, gate_opts={"contract": "auto-split-gate"}
         )
         assert cauto.psi.max_bond() == 2
 

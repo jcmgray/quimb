@@ -549,9 +549,9 @@ class TestCircuitDense:
 
     def test_uni_unsupported(self):
         # a contracted dense state has no unitary TN to extract
-        cd, N, _ = self._circ()
+        cd, _N, _ = self._circ()
         with pytest.raises(NotImplementedError):
-            cd.uni
+            _ = cd.uni
         with pytest.raises(NotImplementedError):
             cd.get_uni()
 
