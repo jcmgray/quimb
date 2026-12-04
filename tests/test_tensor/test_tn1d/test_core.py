@@ -336,6 +336,17 @@ class TestMatrixProductState:
         assert psi.bond_sizes() == [2, 4, 7, 7, 7, 7, 7, 7, 1]
         assert psi.calc_current_orthog_center() == (9, 9)
 
+    @pytest.mark.parametrize("site", [2, 4, 7])
+    def test_compress_site_no_canonize_updates_cur_orthog(self, site):
+        psi = qtn.MPS_rand_state(10, 7, seed=7)
+        psi.canonicalize_(4)
+        info = {"cur_orthog": (4, 4)}
+        psi.compress_site(site, canonize=False, info=info, max_bond=3)
+        cmin, cmax = info["cur_orthog"]
+        lo, hi = psi.calc_current_orthog_center()
+        # the recorded center must contain the actual one
+        assert cmin <= lo and hi <= cmax
+
     @pytest.mark.parametrize("method", ["svd", "svd:eig"])
     @pytest.mark.parametrize("form", ["left", "right", "raise"])
     def test_add_and_compress_mps(self, method, form):
@@ -707,6 +718,18 @@ class TestMatrixProductState:
         )
         assert psi_compressed.max_bond() == 1
 
+    @pytest.mark.parametrize("absorb", ["both", "left", "right"])
+    @pytest.mark.parametrize("cur_orthog", [0, 2, 3, 4, 6])
+    def test_swap_sites_updates_cur_orthog(self, absorb, cur_orthog):
+        psi = qtn.MPS_rand_state(7, 3, seed=42)
+        psi.canonicalize_(cur_orthog)
+        info = {"cur_orthog": (cur_orthog, cur_orthog)}
+        psi.swap_sites_with_compress_(2, 3, info=info, absorb=absorb)
+        cmin, cmax = info["cur_orthog"]
+        lo, hi = psi.calc_current_orthog_center()
+        # the recorded center must contain the actual one
+        assert cmin <= lo and hi <= cmax
+
     def test_swap_gating(self):
         psi0 = qtn.MPS_rand_state(20, 5)
         CNOT = qu.controlled("not")
@@ -745,10 +768,12 @@ class TestMatrixProductState:
         psi = qtn.MPS_rand_state(10, 7, phys_dim=3, dtype=complex)
         if cur_orthog:
             psi.canonicalize_(cur_orthog)
+        info = {}
         outcome, psim = psi.measure(
             site,
             outcome=outcome,
             cur_orthog=cur_orthog,
+            info=info,
             renorm=renorm,
             remove=remove,
         )
@@ -762,6 +787,7 @@ class TestMatrixProductState:
         else:
             assert 0.0 < psim.H @ psim < 1.0
         new_can_cen = min(site, newL - 1)
+        assert info["cur_orthog"] == (new_can_cen, new_can_cen)
         t = psim[new_can_cen]
         if renorm:
             assert t.H @ t == pytest.approx(1.0)
@@ -802,6 +828,52 @@ class TestMatrixProductState:
         ref = psi.gate(qu.qarray(G).T, where, contract=False)
         assert Gpsi.distance_normalized(ref) == pytest.approx(0.0, abs=1e-6)
 
+    @pytest.mark.parametrize(
+        "method, opts",
+        [
+            ("zipup-oversample", {}),
+            ("fit-zipup", {}),
+            ("fit-projector", {}),
+            ("srcmps", {"tn_fit": "zipup"}),
+            ("srcmps-oversample", {"tn_fit": "zipup"}),
+        ],
+    )
+    def test_gate_non_local_methods(self, method, opts):
+        # these compress the sub region, which has missing sites, so must
+        # leave permuting the arrays to the end
+        psi = qtn.MPS_rand_state(8, 3, dtype="complex128", seed=7)
+        G = qu.rand_uni(8, seed=3)
+        Gpsi = psi.gate_nonlocal(
+            G, where=(2, 4, 6), method=method, max_bond=32, **opts
+        )
+        assert Gpsi.distance_normalized(
+            psi.gate(G, (2, 4, 6), contract=False)
+        ) == pytest.approx(0.0, abs=1e-6)
+
+    @pytest.mark.parametrize(
+        "method, opts",
+        [
+            ("direct", {}),
+            ("dm", {"sweep_reverse": True}),
+            ("dm", {"equalize_norms": True}),
+            ("projector", {}),
+            # three sweeps, ending with a left to right one
+            ("fit", {"max_iterations": 3}),
+        ],
+    )
+    def test_gate_non_local_updates_cur_orthog(self, method, opts):
+        psi = qtn.MPS_rand_state(9, 4, seed=7)
+        psi.canonicalize_(0)
+        info = {"cur_orthog": (0, 0)}
+        G = qu.rand_uni(8, seed=3)
+        psi.gate_nonlocal_(
+            G, (2, 4, 6), method=method, max_bond=3, info=info, **opts
+        )
+        cmin, cmax = info["cur_orthog"]
+        lo, hi = psi.calc_current_orthog_center()
+        # the recorded center must contain the actual one
+        assert cmin <= lo and hi <= cmax
+
     def test_sample_configuration(self):
         psi = qtn.MPS_rand_state(10, 7)
         config, omega = psi.sample_configuration()
@@ -811,6 +883,24 @@ class TestMatrixProductState:
                 {psi.site_ind(i): xi for i, xi in enumerate(config)}
             ).contract()
         ) ** 2 == pytest.approx(omega)
+
+    @pytest.mark.parametrize(
+        "sample",
+        [
+            lambda psi, info: psi.sample_configuration(seed=1, info=info),
+            lambda psi, info: list(psi.sample(2, seed=1, info=info)),
+            lambda psi, info: psi.measure(1, get="outcome", info=info),
+        ],
+        ids=["sample_configuration", "sample", "measure"],
+    )
+    def test_sampling_copy_leaves_info(self, sample):
+        # only a copy is canonicalized, so info must still describe psi
+        psi = qtn.MPS_rand_state(7, 4, seed=7)
+        psi.canonicalize_(4)
+        info = {"cur_orthog": (4, 4)}
+        sample(psi, info)
+        assert info["cur_orthog"] == (4, 4)
+        assert psi.calc_current_orthog_center() == (4, 4)
 
     def test_sample_seed(self):
         psi = qtn.MPS_rand_state(10, 7)

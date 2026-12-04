@@ -551,9 +551,12 @@ class CircuitMPS(CircuitBase):
                 + ", ".join(map(str, unsupported))
             )
 
+        info = self.gate_opts["info"]
         if dtype is not None or not self.convert_eager:
             psi = self._psi.copy()
             self._maybe_convert(psi, dtype)
+            # moving the center of the copy must not change the shared info
+            info = info.copy()
         else:
             psi = self._psi
 
@@ -561,7 +564,7 @@ class CircuitMPS(CircuitBase):
             G,
             where,
             normalized=normalized,
-            info=self.gate_opts["info"],
+            info=info,
             **contract_opts,
         )
 
@@ -885,7 +888,10 @@ class CircuitMPSLazy(CircuitMPS):
         the specified compression method via
         :func:`~quimb.tensor.tn1d.compress.tensor_network_1d_compress`.
         """
-        from ..tn1d.compress import tensor_network_1d_compress
+        from ..tn1d.compress import (
+            is_canonical_1d_compress,
+            tensor_network_1d_compress,
+        )
 
         if not self._uncompressed_sites:
             return
@@ -897,9 +903,15 @@ class CircuitMPSLazy(CircuitMPS):
             **self.compress_opts,
         )
 
-        # `tensor_network_1d_compress` leaves the orthogonality center at the
-        # first site, or the last site if `sweep_reverse` is enabled
-        if self.compress_opts.get("sweep_reverse", False):
+        # most 1D methods leave the orthogonality center at the first site, or
+        # the last site if `sweep_reverse` is enabled
+        canonical = is_canonical_1d_compress(
+            self.compress_opts["method"],
+            equalize_norms=self.compress_opts.get("equalize_norms", False),
+        )
+        if not canonical:
+            self.gate_opts["info"]["cur_orthog"] = (0, self.N - 1)  # type: ignore
+        elif self.compress_opts.get("sweep_reverse", False):
             self.gate_opts["info"]["cur_orthog"] = (self.N - 1, self.N - 1)  # type: ignore
         else:
             self.gate_opts["info"]["cur_orthog"] = (0, 0)

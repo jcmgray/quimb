@@ -37,6 +37,20 @@ def test_compress_projector_bp_canonize():
     assert psi.max_bond() == 2
 
 
+@pytest.mark.parametrize("canonize", [True, "layered"])
+def test_compress_projector_zero_singular_values(canonize):
+    # padding the bonds with zeros gives exactly zero singular values, which
+    # the simple update gauging must not divide by
+    psi = qtn.MPS_rand_state(6, 2, seed=7)
+    psi.expand_bond_dimension_(4)
+    compressed = tensor_network_ag_compress(
+        psi, max_bond=2, method="projector", canonize=canonize
+    )
+    assert compressed.max_bond() == 2
+    # the distance can't resolve below about sqrt(eps)
+    assert compressed.distance_normalized(psi) == pytest.approx(0.0, abs=1e-6)
+
+
 @requires_symmray
 @pytest.mark.parametrize("symmetry", symmetry_cases)
 @pytest.mark.parametrize("canonize", [False, True, "layered", "bp"])

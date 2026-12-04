@@ -202,6 +202,46 @@ class TestCircuitMPS:
             atol=1e-10,
         )
 
+    def test_local_expectation_after_swap_matches_exact(self):
+        # a SWAP between neighbours is applied with swap_sites_with_compress,
+        # which must leave a correct orthogonality center for later
+        # canonicalization in local_expectation
+        gates = [
+            ("U3", 0.519, 2.038, 1.359, 1),
+            ("RY", -1.122, 2),
+            ("CRZ", 1.556, 2, 1),
+            ("SWAP", 1, 0),
+        ]
+        ce = qtn.Circuit.from_gates(gates)
+        cm = qtn.CircuitMPS.from_gates(gates)
+        ZZ = qu.pauli("Z") & qu.pauli("Z")
+        assert cm.local_expectation(ZZ, (1, 2)) == pytest.approx(
+            ce.local_expectation(ZZ, (1, 2)), abs=1e-10
+        )
+
+    @pytest.mark.parametrize(
+        "circ_opts, expec_opts",
+        [({}, {"dtype": "complex128"}), ({"convert_eager": False}, {})],
+    )
+    def test_local_expectation_on_copy_keeps_info(self, circ_opts, expec_opts):
+        # these options compute the expectation on a copy of the state, which
+        # must not move the orthogonality center recorded for the state
+        gates = [
+            *(("RY", 0.3 + 0.4 * q, q) for q in range(3)),
+            ("CX", 0, 1),
+            ("CX", 1, 2),
+        ]
+        ce = qtn.Circuit.from_gates(gates)
+        cm = qtn.CircuitMPS.from_gates(gates, **circ_opts)
+        cm.local_expectation(qu.pauli("Z"), 0, **expec_opts)
+        for gate in [("CX", 0, 1), ("RX", 0.7, 0)]:
+            ce.apply_gate(*gate)
+            cm.apply_gate(*gate)
+        ZZ = qu.pauli("Z") & qu.pauli("Z")
+        assert cm.local_expectation(ZZ, (0, 1)) == pytest.approx(
+            ce.local_expectation(ZZ, (0, 1)), abs=1e-10
+        )
+
     def test_sample_chaotic_matches_exact(self):
         # conditioned on the uniformly sampled qubit, the GHZ marginal is a
         # delta distribution, so the sample stream is pinned by the seed alone
@@ -461,6 +501,23 @@ class TestCircuitMPSLazy:
             assert circ.gate_opts["info"]["cur_orthog"] == (9, 9)
         else:
             assert circ.gate_opts["info"]["cur_orthog"] == (0, 0)
+
+    @pytest.mark.parametrize("method", ["dm", "projector"])
+    def test_lazymps_local_expectation_any_method(self, method):
+        # 'projector' does not leave the state in canonical form
+        N = 6
+        rng = np.random.default_rng(0)
+        gates = [("RY", rng.normal(), q) for q in range(N)]
+        for _ in range(10):
+            i, j = map(int, rng.choice(N, 2, replace=False))
+            gates.extend([("CX", i, j), ("RY", rng.normal(), i)])
+        circ = qtn.CircuitMPSLazy.from_gates(gates, method=method)
+        ref = qtn.CircuitMPS.from_gates(gates)
+        ZZ = qu.pauli("Z") & qu.pauli("Z")
+        for i in range(N - 1):
+            assert circ.local_expectation(ZZ, (i, i + 1)) == pytest.approx(
+                ref.local_expectation(ZZ, (i, i + 1)), abs=1e-8
+            )
 
     def test_lazymps_fidelity_with_dense(self):
         rng = np.random.default_rng(42)

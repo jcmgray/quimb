@@ -1225,6 +1225,7 @@ def tensor_network_1d_compress_zipup_oversample(
         canonize=canonize,
         cutoff_mode=cutoff_mode_oversample,
         optimize=optimize,
+        permute_arrays=False,  # handle after direct sweep
         sweep_reverse=True,
         equalize_norms=equalize_norms,
         contract_opts=contract_opts,
@@ -2628,11 +2629,16 @@ def tensor_network_1d_compress_srcmps(
                 seed=seed,
             )
         else:
+            # copy, so the caller's options are left unchanged
             if isinstance(tn_fit, str):
                 tn_fit = {"method": tn_fit}
+            else:
+                tn_fit = dict(tn_fit)
             tn_fit.setdefault("max_bond", max_bond)
             tn_fit.setdefault("cutoff", cutoff)
             tn_fit.setdefault("site_tags", site_tags)
+            # handled at the end
+            tn_fit.setdefault("permute_arrays", False)
             tn_fit = tensor_network_1d_compress(tn, **tn_fit)
 
     # treat the guess as the bra side
@@ -3363,12 +3369,17 @@ def tensor_network_1d_compress_fit(
                 seed=seed,
             )
         else:
+            # copy, so the caller's options are left unchanged
             if isinstance(tn_fit, str):
                 tn_fit = {"method": tn_fit}
+            else:
+                tn_fit = dict(tn_fit)
             tn_fit.setdefault("max_bond", current_bond_dim)
             tn_fit.setdefault("cutoff", cutoff)
             tn_fit.setdefault("site_tags", site_tags)
             tn_fit.setdefault("optimize", optimize)
+            # handled after fitting
+            tn_fit.setdefault("permute_arrays", False)
             tn_fit = tensor_network_1d_compress(tns[0], **tn_fit)
             # we generated it so we can always do inplace fitting
             inplace_fit = True
@@ -3758,6 +3769,41 @@ _TN1D_COMPRESS_METHODS = {
     "fit-projector": tensor_network_1d_compress_fit_projector,
     "fit-oversample": tensor_network_1d_compress_fit_oversample,
 }
+
+
+# the fit methods are left out, since where their center ends up depends on
+# the direction of the last sweep they make
+_TN1D_CANONICAL_COMPRESS_METHODS = frozenset(_TN1D_COMPRESS_METHODS) - {
+    "fit",
+    "fit-zipup",
+    "fit-projector",
+}
+
+
+def is_canonical_1d_compress(method, *, equalize_norms=False):
+    """Whether compressing with ``method``, via
+    :func:`tensor_network_1d_compress`, is sure to leave the output in right
+    canonical form, with the orthogonality center at the first site, or in
+    left canonical form, with the center at the last site, if
+    ``sweep_reverse=True``. This holds for the 1D specific methods, apart
+    from the fit methods, but not for the arbitrary geometry methods or a
+    callable.
+
+    Parameters
+    ----------
+    method : str or callable
+        The compression method.
+    equalize_norms : bool or float, optional
+        The ``equalize_norms`` option of the compression. Equalizing the norms
+        scales the isometries, so the output is no longer canonical.
+
+    Returns
+    -------
+    bool
+    """
+    if equalize_norms:
+        return False
+    return method in _TN1D_CANONICAL_COMPRESS_METHODS
 
 
 _TN1D_COMPRESS_DEFAULT_CUTOFFS = {

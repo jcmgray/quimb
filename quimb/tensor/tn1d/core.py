@@ -1538,6 +1538,16 @@ class TensorNetwork1DFlat(TensorNetwork1D):
         """
         if canonize:
             self.canonicalize_(i, info=info, bra=bra)
+        else:
+            cur_orthog = info["cur_orthog"]
+            if isinstance(cur_orthog, Integral):
+                cur_orthog = (cur_orthog, cur_orthog)
+            if cur_orthog not in (None, "calc"):
+                # compressing the neighbours moves their norm into site i
+                info["cur_orthog"] = (
+                    min(*cur_orthog, i),
+                    max(*cur_orthog, i),
+                )
 
         if self.cyclic or i > 0:
             self.left_compress_site(i - 1, bra=bra, **compress_opts)
@@ -1793,6 +1803,10 @@ class TensorNetwork1DFlat(TensorNetwork1D):
             info["cur_orthog"] = (i, i)
         elif absorb == "right":
             info["cur_orthog"] = (j, j)
+        else:
+            # absorb="both": neither site is an isometry, so the center is
+            # (i, j)
+            info["cur_orthog"] = (i, j)
 
         return tn
 
@@ -2506,7 +2520,10 @@ class MatrixProductState(TensorNetwork1DVector, TensorNetwork1DFlat):
         -------
         MatrixProductState
         """
-        from .compress import tensor_network_1d_compress
+        from .compress import (
+            is_canonical_1d_compress,
+            tensor_network_1d_compress,
+        )
 
         psi = self if inplace else self.copy()
 
@@ -2546,7 +2563,11 @@ class MatrixProductState(TensorNetwork1DVector, TensorNetwork1DFlat):
             **compress_opts,
         )
 
-        if compress_opts.get("sweep_reverse", False):
+        equalize_norms = compress_opts.get("equalize_norms", False)
+        if not is_canonical_1d_compress(method, equalize_norms=equalize_norms):
+            # only the compressed region can have lost its canonical form
+            info["cur_orthog"] = (si, sf)
+        elif compress_opts.get("sweep_reverse", False):
             info["cur_orthog"] = (sf, sf)
         else:
             info["cur_orthog"] = (si, si)
@@ -4165,7 +4186,8 @@ class MatrixProductState(TensorNetwork1DVector, TensorNetwork1DFlat):
         info : dict, optional
             If given, will be used to infer and store various extra
             information. Currently the key "cur_orthog" is used to store the
-            current orthogonality center.
+            current orthogonality center. It is updated to describe the
+            measured state, unless only the outcome is returned from a copy.
         get : {None, 'outcome'}, optional
             If ``'outcome'``, simply return the outcome, and don't perform any
             projection.
@@ -4190,6 +4212,9 @@ class MatrixProductState(TensorNetwork1DVector, TensorNetwork1DFlat):
             raise ValueError("Not supported on cyclic MPS yet.")
 
         tn = self if inplace else self.copy()
+        if not inplace and get == "outcome":
+            # the measured copy is discarded, so info still describes self
+            info = info.copy()
         L = tn.L
         d = self.phys_dim(site)
 
@@ -4251,6 +4276,10 @@ class MatrixProductState(TensorNetwork1DVector, TensorNetwork1DFlat):
                 tn[i].reindex_({tn.site_ind(i): tn.site_ind(i - 1)})
                 tn[i].retag_({tn.site_tag(i): tn.site_tag(i - 1)})
             tn._L = L - 1
+
+            # the center is the neighbour the projected site was absorbed into
+            center = min(site, L - 2)
+            info["cur_orthog"] = (center, center)
         else:
             # re-expand index, populating non-measured outcomes with zeros
             zeros = xp.zeros_like(t.data)
@@ -4280,9 +4309,9 @@ class MatrixProductState(TensorNetwork1DVector, TensorNetwork1DFlat):
             probability distributions are always converted to numpy arrays, for
             consistency.
         info : dict, optional
-            If given, will be used to infer and store various extra
-            information. Currently the key "cur_orthog" is used to store the
-            current orthogonality center.
+            If given, the key "cur_orthog" is used to find the current
+            orthogonality center. It is not changed, since only a copy of
+            this MPS is canonicalized.
         """
         # array namespace
         xp = self.get_namespace()
@@ -4303,7 +4332,8 @@ class MatrixProductState(TensorNetwork1DVector, TensorNetwork1DFlat):
         # if seed is already a generator this simply returns it
         rng = rxp.random.default_rng(seed)
 
-        # right canonicalize
+        # right canonicalize a copy, leaving info to describe self
+        info = {} if info is None else info.copy()
         psi = self.canonicalize(0, info=info)
 
         config = []
@@ -4349,9 +4379,9 @@ class MatrixProductState(TensorNetwork1DVector, TensorNetwork1DFlat):
             probability distributions are always converted to numpy arrays, for
             consistency.
         info : dict, optional
-            If given, will be used to infer and store various extra
-            information. Currently the key "cur_orthog" is used to store the
-            current orthogonality center.
+            If given, the key "cur_orthog" is used to find the current
+            orthogonality center. It is not changed, since only a copy of
+            this MPS is canonicalized.
 
         Yields
         ------
@@ -4361,8 +4391,8 @@ class MatrixProductState(TensorNetwork1DVector, TensorNetwork1DFlat):
             The probability of this configuration.
         """
 
-        if info is None:
-            info = {}
+        # info describes self, so track the canonical copy separately
+        info = {} if info is None else info.copy()
 
         # do right canonicalization once (supplying info avoids re-performing)
         psi0 = self.canonicalize(0, info=info)
