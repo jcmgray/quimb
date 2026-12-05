@@ -459,10 +459,13 @@ class CircuitMPS(CircuitBase):
         if dtype is not None or not self.convert_eager:
             psi = self._psi.copy()
             self._maybe_convert(psi, dtype)
+            info = None
         else:
             psi = self._psi
+            # the known orthogonality center avoids finding it from scratch
+            info = self.gate_opts["info"]
 
-        for config, _ in psi.sample(C, seed=seed):
+        for config, _ in psi.sample(C, seed=seed, info=info):
             yield "".join(map(str, config))
 
     def fidelity_estimate(self):
@@ -681,15 +684,18 @@ class CircuitPermMPS(CircuitMPS):
         if dtype is not None or not self.convert_eager:
             psi = self._psi.copy()
             self._maybe_convert(psi, dtype)
+            info = None
         else:
             psi = self._psi
+            # the known orthogonality center avoids finding it from scratch
+            info = self.gate_opts["info"]
 
         # configurations are sampled in physical order, so invert the current
         # physical-site-to-logical-qubit mapping for logical bitstring output
         site_from_qubit = {
             qubit: site for site, qubit in enumerate(self.qubits)
         }
-        for config, _ in psi.sample(C, seed=seed):
+        for config, _ in psi.sample(C, seed=seed, info=info):
             yield "".join(
                 str(config[site_from_qubit[i]]) for i in range(self.N)
             )
@@ -905,10 +911,7 @@ class CircuitMPSLazy(CircuitMPS):
 
         # most 1D methods leave the orthogonality center at the first site, or
         # the last site if `sweep_reverse` is enabled
-        canonical = is_canonical_1d_compress(
-            self.compress_opts["method"],
-            equalize_norms=self.compress_opts.get("equalize_norms", False),
-        )
+        canonical = is_canonical_1d_compress(**self.compress_opts)
         if not canonical:
             self.gate_opts["info"]["cur_orthog"] = (0, self.N - 1)  # type: ignore
         elif self.compress_opts.get("sweep_reverse", False):

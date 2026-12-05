@@ -3780,7 +3780,7 @@ _TN1D_CANONICAL_COMPRESS_METHODS = frozenset(_TN1D_COMPRESS_METHODS) - {
 }
 
 
-def is_canonical_1d_compress(method, *, equalize_norms=False):
+def is_canonical_1d_compress(method, **opts):
     """Whether compressing with ``method``, via
     :func:`tensor_network_1d_compress`, is sure to leave the output in right
     canonical form, with the orthogonality center at the first site, or in
@@ -3793,17 +3793,30 @@ def is_canonical_1d_compress(method, *, equalize_norms=False):
     ----------
     method : str or callable
         The compression method.
-    equalize_norms : bool or float, optional
-        The ``equalize_norms`` option of the compression. Equalizing the norms
-        scales the isometries, so the output is no longer canonical.
+    opts
+        The other options of the compression. The output is not treated as
+        canonical if ``absorb`` is given, or ``equalize_norms`` is true,
+        either directly or in the nested ``compress_opts``,
+        ``compress_opts_final`` or ``project_opts`` dicts. Each compression
+        function sets its own default ``absorb``, such as ``"left"`` for
+        ``direct``, so that its output is canonical, and a given value may
+        override it. Equalizing the norms rescales the isometries, so they
+        are no longer exactly isometric.
 
     Returns
     -------
     bool
     """
-    if equalize_norms:
+    if method not in _TN1D_CANONICAL_COMPRESS_METHODS:
         return False
-    return method in _TN1D_CANONICAL_COMPRESS_METHODS
+    all_opts = [opts] + [
+        ensure_dict(opts.get(key, None))
+        for key in ("compress_opts", "compress_opts_final", "project_opts")
+    ]
+    return not any(
+        (o.get("absorb", None) is not None) or o.get("equalize_norms", False)
+        for o in all_opts
+    )
 
 
 _TN1D_COMPRESS_DEFAULT_CUTOFFS = {

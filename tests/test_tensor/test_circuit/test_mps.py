@@ -137,6 +137,24 @@ class TestCircuitMPS:
         samples = list(circ.sample(10, seed=1234))
         assert len(set(samples)) == 2
 
+    @pytest.mark.parametrize(
+        "cls", [qtn.CircuitMPS, qtn.CircuitPermMPS, qtn.CircuitMPSLazy]
+    )
+    def test_sample_reuses_cur_orthog(self, cls, monkeypatch):
+        circ = cls.from_gates(random_lattice_gates(8, num_layers=2))
+        info = dict(circ.gate_opts["info"])
+        # a dtype conversion samples a copy, so finds the center itself
+        expected = list(circ.sample(20, seed=7, dtype="complex128"))
+
+        def no_calc(self):
+            raise AssertionError("orthogonality center recomputed")
+
+        monkeypatch.setattr(
+            qtn.MatrixProductState, "calc_current_orthog_center", no_calc
+        )
+        assert list(circ.sample(20, seed=7)) == expected
+        assert circ.gate_opts["info"] == info
+
     def _entangling_gates(self, N=10, depth=6, seed=1):
         rng = np.random.default_rng(seed)
         gates = [("H", i) for i in range(N)]
@@ -501,6 +519,27 @@ class TestCircuitMPSLazy:
             assert circ.gate_opts["info"]["cur_orthog"] == (9, 9)
         else:
             assert circ.gate_opts["info"]["cur_orthog"] == (0, 0)
+
+    @pytest.mark.parametrize(
+        "method, opts",
+        [
+            ("direct", {"absorb": "right"}),
+            ("zipup", {"absorb": "both"}),
+            ("src-oversample", {"absorb": "right"}),
+            ("direct", {"compress_opts": {"absorb": "right"}}),
+        ],
+    )
+    def test_lazymps_compress_cur_orthog(self, method, opts):
+        gates = random_lattice_gates(8, num_layers=2, seed=1234)
+        circ = qtn.CircuitMPSLazy(
+            8, max_bond=4, compress_opts={"method": method, **opts}
+        )
+        circ.apply_gates(gates)
+        circ._compress()
+        cmin, cmax = circ.gate_opts["info"]["cur_orthog"]
+        lo, hi = circ._psi.calc_current_orthog_center()
+        # the recorded center must contain the actual one
+        assert cmin <= lo and hi <= cmax
 
     @pytest.mark.parametrize("method", ["dm", "projector"])
     def test_lazymps_local_expectation_any_method(self, method):

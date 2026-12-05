@@ -859,6 +859,15 @@ class TestMatrixProductState:
             ("projector", {}),
             # three sweeps, ending with a left to right one
             ("fit", {"max_iterations": 3}),
+            # an explicit absorb can stop the output being canonical
+            ("direct", {"absorb": "right"}),
+            ("zipup", {"absorb": "both"}),
+            ("src-oversample", {"absorb": "right"}),
+            # or in a nested options dict
+            ("direct", {"compress_opts": {"absorb": "right"}}),
+            ("direct", {"compress_opts": {"equalize_norms": True}}),
+            ("zipup-oversample", {"compress_opts_final": {"absorb": "right"}}),
+            ("src", {"project_opts": {"absorb": "left"}}),
         ],
     )
     def test_gate_non_local_updates_cur_orthog(self, method, opts):
