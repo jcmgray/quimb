@@ -859,6 +859,18 @@ class TestMatrixProductState:
             ("projector", {}),
             # three sweeps, ending with a left to right one
             ("fit", {"max_iterations": 3}),
+            # an explicit absorb can stop the output being canonical
+            ("direct", {"absorb": "right"}),
+            ("zipup", {"absorb": "both"}),
+            ("src-oversample", {"absorb": "right"}),
+            # or in a nested options dict
+            ("direct", {"compress_opts": {"absorb": "right"}}),
+            ("direct", {"compress_opts": {"equalize_norms": True}}),
+            ("zipup-oversample", {"compress_opts_final": {"absorb": "right"}}),
+            ("src", {"project_opts": {"absorb": "left"}}),
+            # or reduced
+            ("direct", {"reduced": "left"}),
+            ("direct", {"compress_opts": {"reduced": "left"}}),
         ],
     )
     def test_gate_non_local_updates_cur_orthog(self, method, opts):
@@ -873,6 +885,28 @@ class TestMatrixProductState:
         lo, hi = psi.calc_current_orthog_center()
         # the recorded center must contain the actual one
         assert cmin <= lo and hi <= cmax
+
+    @pytest.mark.parametrize("method", ["direct", "dm", "zipup-oversample"])
+    def test_gate_non_local_equalize_norms_value(self, method):
+        psi = qtn.MPS_rand_state(9, 4, seed=7)
+        psi.canonicalize_(0)
+        expected = psi.gate_nonlocal(
+            qu.rand_uni(8, seed=3), (2, 4, 6), method=method, max_bond=3
+        )
+        info = {"cur_orthog": (0, 0)}
+        psi.gate_nonlocal_(
+            qu.rand_uni(8, seed=3),
+            (2, 4, 6),
+            method=method,
+            max_bond=3,
+            info=info,
+            equalize_norms=0.5,
+        )
+        # a float only rescales the center, so it stays a single site
+        assert info["cur_orthog"] == (2, 2)
+        assert psi.calc_current_orthog_center() == (2, 2)
+        # distance has a sqrt(eps) floor, from cancellation in 2 - 2 <a|b>
+        assert psi.distance(expected) == pytest.approx(0.0, abs=1e-6)
 
     def test_sample_configuration(self):
         psi = qtn.MPS_rand_state(10, 7)
@@ -988,10 +1022,22 @@ class TestMatrixProductState:
             actual = psi.compute_local_expectation(terms, method="envs")
         assert actual == pytest.approx(expected)
 
+    @pytest.mark.parametrize("exponent", [-200.0, 200.0])
+    def test_partial_trace_canonical_large_exponent(self, exponent):
+        psi = qtn.MPS_rand_state(8, 4, seed=9)
+        expected = psi.partial_trace_exact(0)
+        psi.exponent = exponent
+        # the exponent cancels when normalized, so must not overflow
+        assert psi.partial_trace_canonical(0) == pytest.approx(expected)
+
+    @pytest.mark.parametrize("equalize_norms", [False, True])
     @pytest.mark.parametrize("route", ["canonical", "envs"])
-    def test_partial_trace_normalized_return(self, route):
+    def test_partial_trace_normalized_return(self, route, equalize_norms):
         psi = qtn.MPS_rand_state(6, 3, dtype="complex128", seed=42)
         psi.multiply_(2.0)
+        if equalize_norms:
+            # move the scale into the exponent
+            psi.equalize_norms_(1.0)
         rho, nfactor = psi.partial_trace(
             (3, 1), normalized="return", route=route
         )
@@ -1024,10 +1070,16 @@ class TestMatrixProductState:
             G = G.reshape((2,) * 2 * n)
         assert psi.local_expectation(G, where) == pytest.approx(expected)
 
+    @pytest.mark.parametrize("equalize_norms", [False, True])
     @pytest.mark.parametrize("route", ["canonical", "envs"])
-    def test_compute_local_expectation_normalized_return(self, route):
+    def test_compute_local_expectation_normalized_return(
+        self, route, equalize_norms
+    ):
         psi = qtn.MPS_rand_state(6, 3, dtype="complex128", seed=42)
         psi.multiply_(2.0)
+        if equalize_norms:
+            # move the scale into the exponent
+            psi.equalize_norms_(1.0)
         terms = {2: qu.rand_herm(2, seed=7), (3, 1): qu.rand_herm(4, seed=8)}
         expecs = psi.compute_local_expectation(
             terms, normalized="return", return_all=True, route=route

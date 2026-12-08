@@ -2563,8 +2563,7 @@ class MatrixProductState(TensorNetwork1DVector, TensorNetwork1DFlat):
             **compress_opts,
         )
 
-        equalize_norms = compress_opts.get("equalize_norms", False)
-        if not is_canonical_1d_compress(method, equalize_norms=equalize_norms):
+        if not is_canonical_1d_compress(method, **compress_opts):
             # only the compressed region can have lost its canonical form
             info["cur_orthog"] = (si, sf)
         elif compress_opts.get("sweep_reverse", False):
@@ -2995,6 +2994,9 @@ class MatrixProductState(TensorNetwork1DVector, TensorNetwork1DFlat):
 
         # the rest of the chain is now the identity
         k = self[min(where) : max(where) + 1]
+        if (normalized is not True) or (get == "tn"):
+            # selecting drops the exponent, which only cancels if normalized
+            k.exponent = self.exponent
         return k.partial_trace_exact(
             where, normalized=normalized, get=get, **contract_opts
         )

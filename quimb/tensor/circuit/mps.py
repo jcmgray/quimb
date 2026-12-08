@@ -128,6 +128,18 @@ class CircuitMPS(CircuitBase):
     def _init_state(self, N, dtype="complex128"):
         return MPS_computational_state("0" * N, dtype=dtype)
 
+    def _apply_gate(self, gate, tags=None, **gate_opts):
+        super()._apply_gate(gate, tags=tags, **gate_opts)
+
+        circuit_info = self.gate_opts["info"]
+        if "info" in gate_opts and gate_opts["info"] is not circuit_info:
+            # the gate tracked the center separately, if at all
+            gate_info = gate_opts["info"]
+            if (gate_info is not None) and ("cur_orthog" in gate_info):
+                circuit_info["cur_orthog"] = gate_info["cur_orthog"]
+            else:
+                circuit_info.pop("cur_orthog", None)
+
     def apply_gates(self, gates, progbar=False, **gate_opts):
         if progbar:
             from ...utils import progbar as _progbar
@@ -459,10 +471,13 @@ class CircuitMPS(CircuitBase):
         if dtype is not None or not self.convert_eager:
             psi = self._psi.copy()
             self._maybe_convert(psi, dtype)
+            info = None
         else:
             psi = self._psi
+            # the known orthogonality center avoids finding it from scratch
+            info = self.gate_opts["info"]
 
-        for config, _ in psi.sample(C, seed=seed):
+        for config, _ in psi.sample(C, seed=seed, info=info):
             yield "".join(map(str, config))
 
     def fidelity_estimate(self):
@@ -486,7 +501,10 @@ class CircuitMPS(CircuitBase):
             return abs(self._psi.norm()) ** 2
 
         cmin, cmax = cur_orthog
-        return abs(self._psi[cmin : cmax + 1].norm(tags=all)) ** 2
+        k = self._psi[cmin : cmax + 1]
+        # selecting drops the exponent
+        k.exponent = self._psi.exponent
+        return abs(k.norm(tags=all)) ** 2
 
     def error_estimate(self):
         r"""Estimate the error in the current state based on the norm of the
@@ -660,39 +678,24 @@ class CircuitPermMPS(CircuitMPS):
         str
             The next sample bitstring.
         """
-        unsupported = (
-            qubits,
-            order,
-            group_size,
-            max_marginal_storage,
-            optimize,
-            backend,
-            simplify_sequence,
-            simplify_atol,
-            simplify_equalize_norms,
+        samples = super().sample(
+            C,
+            seed=seed,
+            dtype=dtype,
+            qubits=qubits,
+            order=order,
+            group_size=group_size,
+            max_marginal_storage=max_marginal_storage,
+            optimize=optimize,
+            backend=backend,
+            simplify_sequence=simplify_sequence,
+            simplify_atol=simplify_atol,
+            simplify_equalize_norms=simplify_equalize_norms,
         )
-
-        if any(x is not None for x in unsupported):
-            warnings.warn(
-                "Unsupported options for sampling an MPS circuit supplied, "
-                "ignoring: " + ", ".join(map(str, unsupported))
-            )
-
-        if dtype is not None or not self.convert_eager:
-            psi = self._psi.copy()
-            self._maybe_convert(psi, dtype)
-        else:
-            psi = self._psi
-
-        # configurations are sampled in physical order, so invert the current
-        # physical-site-to-logical-qubit mapping for logical bitstring output
-        site_from_qubit = {
-            qubit: site for site, qubit in enumerate(self.qubits)
-        }
-        for config, _ in psi.sample(C, seed=seed):
-            yield "".join(
-                str(config[site_from_qubit[i]]) for i in range(self.N)
-            )
+        # read the sampled sites in logical qubit order
+        sites = sorted(range(self.N), key=self.qubits.__getitem__)
+        for bits in samples:
+            yield "".join(bits[site] for site in sites)
 
     def get_psi(self):
         """Get the current state, reindexed and retagged into logical qubit
@@ -905,10 +908,7 @@ class CircuitMPSLazy(CircuitMPS):
 
         # most 1D methods leave the orthogonality center at the first site, or
         # the last site if `sweep_reverse` is enabled
-        canonical = is_canonical_1d_compress(
-            self.compress_opts["method"],
-            equalize_norms=self.compress_opts.get("equalize_norms", False),
-        )
+        canonical = is_canonical_1d_compress(**self.compress_opts)
         if not canonical:
             self.gate_opts["info"]["cur_orthog"] = (0, self.N - 1)  # type: ignore
         elif self.compress_opts.get("sweep_reverse", False):

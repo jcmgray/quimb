@@ -1002,6 +1002,34 @@ def test_mpo_compress_opts(method, sweep_reverse):
         assert set(ABc[site].tags) == {"A", "B", f"I{site}"}
 
 
+@pytest.mark.parametrize(
+    "method", sorted(qtn.tn1d.compress._TN1D_CANONICAL_COMPRESS_METHODS)
+)
+@pytest.mark.parametrize("sweep_reverse", [False, True])
+def test_equalize_norms_value_keeps_canonical(method, sweep_reverse):
+    L = 6
+    A = qtn.MPO_rand(L, 2, phys_dim=3, tags="A", seed=42)
+    B = qtn.MPO_rand(L, 3, phys_dim=3, tags="B", seed=43)
+    AB = A.gate_upper_with_op_lazy(B)
+    ABc = qtn.tensor_network_1d_compress(
+        AB,
+        method=method,
+        max_bond=6,
+        cutoff=1e-14,
+        sweep_reverse=sweep_reverse,
+        equalize_norms=0.5,
+    )
+    center = L - 1 if sweep_reverse else 0
+    # only the center is rescaled, so the isometries are left exact
+    assert ABc.calc_current_orthog_center() == (center, center)
+    assert ABc[center].norm() == pytest.approx(0.5)
+    assert ABc.exponent != 0.0
+    # the full scale is kept, between the tensors and the exponent
+    assert ABc.distance(AB, method="dense") == pytest.approx(
+        0.0, abs=1e-6 * AB.norm()
+    )
+
+
 @pytest.mark.parametrize("method", ["direct", "local-early"])
 @pytest.mark.parametrize("nested", [False, True])
 def test_compress_site_tag_groups(method, nested):
