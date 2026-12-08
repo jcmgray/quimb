@@ -6,17 +6,20 @@ Release notes for `quimb`.
 
 ### Enhancements (1.16.1)
 
+- [`tensor_network_1d_compress`](#tensor_network_1d_compress): with a float ``equalize_norms``, the methods that leave a canonical form now rescale only the orthogonality center, so the output stays canonical. [`gate_with_submpo`](#MatrixProductState.gate_with_submpo), [`gate_nonlocal`](#MatrixProductState.gate_nonlocal) and [`CircuitMPSLazy`](#CircuitMPSLazy) then keep tracking the center exactly.
 - [`CircuitMPS.sample`](#CircuitMPS.sample) and [`CircuitPermMPS.sample`](#CircuitPermMPS.sample) now reuse the known orthogonality center, rather than finding it again on each call.
 
 ### Bug fixes (1.16.1)
 
 - [`CircuitBase.from_openqasm2_str`](#CircuitBase.from_openqasm2_str) now substitutes custom gate parameters and qubits by whole name, so overlapping names no longer give wrong values or errors. Expression arguments to custom gates also keep their precedence in both OpenQASM parsers ({issue}`437`).
 - [`CircuitMPS`](#CircuitMPS): fix wrong local expectations and slightly worse truncation after a ``SWAP`` gate, caused by [`swap_sites_with_compress`](#TensorNetwork1DFlat.swap_sites_with_compress) not updating the orthogonality center with the default ``absorb="both"`` ({issue}`438`).
+- [`CircuitMPS`](#CircuitMPS): a gate applied with its own ``info``, or with ``info=None``, no longer leaves the circuit with a stale orthogonality center, which gave wrong local expectations and samples.
 - [`CircuitMPS.local_expectation`](#CircuitMPS.local_expectation): calling it with ``dtype``, or with ``convert_eager=False``, no longer gives wrong results for later gates and expectations.
-- [`gate_with_submpo`](#MatrixProductState.gate_with_submpo), [`gate_nonlocal`](#MatrixProductState.gate_nonlocal) and [`CircuitMPSLazy`](#CircuitMPSLazy): fix wrong results after compressing with a method that does not leave a canonical form, such as ``"projector"``, the ``"fit"`` methods, with ``equalize_norms``, or with an explicit ``absorb`` option.
+- [`gate_with_submpo`](#MatrixProductState.gate_with_submpo), [`gate_nonlocal`](#MatrixProductState.gate_nonlocal) and [`CircuitMPSLazy`](#CircuitMPSLazy): fix incorrect center tracking after compression with ``"projector"``, a ``"fit"`` method, ``equalize_norms=True``, or an explicit ``absorb`` or ``reduced`` option.
 - [`MatrixProductState.measure`](#MatrixProductState.measure): with ``remove=True`` on the last site, ``info`` now records the right orthogonality center.
 - [`MatrixProductState.sample`](#MatrixProductState.sample), [`sample_configuration`](#MatrixProductState.sample_configuration), and [`measure`](#MatrixProductState.measure) with ``get="outcome"`` and not in place, only canonicalize a copy and no longer change a supplied ``info``.
 - [`compress_site`](#TensorNetwork1DFlat.compress_site) with ``canonize=False`` now updates the orthogonality center in ``info``.
+- Unnormalized [canonical partial traces](#MatrixProductState.partial_trace_canonical), [canonical local expectations](#MatrixProductState.local_expectation), and [`CircuitMPS.fidelity_estimate`](#CircuitMPS.fidelity_estimate) now account for scale stored in the MPS exponent.
 - [`gate_nonlocal`](#MatrixProductState.gate_nonlocal) and [`gate_with_submpo`](#MatrixProductState.gate_with_submpo) now work with the ``"zipup-oversample"``, ``"zipup-first"``, ``"fit-zipup"`` and ``"fit-projector"`` methods, and with the ``"srcmps"`` methods given a ``tn_fit`` to compress.
 - [`tensor_network_1d_compress`](#tensor_network_1d_compress): the ``"fit"`` and ``"srcmps"`` methods no longer modify a ``tn_fit`` dict passed in.
 - [`tensor_network_ag_compress_projector`](#tensor_network_ag_compress_projector): no longer gives NaNs when a bond has zero singular values. Its ``smudge`` now defaults to ``None``, so simple update canonization uses its own nonzero default.

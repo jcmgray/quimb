@@ -223,12 +223,10 @@ def tensor_network_1d_compress_direct(
     sweep_reverse : bool, optional
         Whether to sweep in the reverse direction, resulting in a left
         canonical form instead of right canonical.
-    equalize_norms : bool, optional
-        Whether to renormalize the tensors during the compression procedure.
-        If ``True`` the gathered exponent will be redistributed equally among
-        the tensors. If a float, all tensors will be renormalized to this
-        value, and the gathered exponent is tracked in ``tn.exponent`` of the
-        returned tensor network.
+    equalize_norms : bool or float, optional
+        A float sets the target norm for the orthogonality center and stores
+        the removed scale in ``tn.exponent``. ``True`` distributes the scale
+        across tensors and can change the canonical form.
     inplace : bool, optional
         Whether to perform the compression inplace or not.
     contract_opts : dict, optional
@@ -385,11 +383,9 @@ def _form_final_tn_from_tensor_sequence(
         MatrixProductState), otherwise if a string this specifies a custom
         order.
     equalize_norms : bool or float
-        Whether to equalize the norms of the tensors after compression. If an
-        explicit value is given, then the norms will be set to that value, and
-        the overall scaling factor will be accumulated into `.exponent`. If
-        ``True``, whatever current `.exponent` will be distributed equally
-        among the tensors.
+        A float sets the target norm for the orthogonality center and stores
+        the removed scale in ``tn.exponent``. ``True`` distributes the scale
+        across tensors and can change the canonical form.
     exponent : float
         An exponent value to add to the final tensor network's existing
         exponent, e.g. generated during the compression procedure.
@@ -403,6 +399,9 @@ def _form_final_tn_from_tensor_sequence(
         equalize_norms = False
     else:
         new_exponent = tn.exponent + exponent
+
+    # the right canonical form puts the orthogonality center first
+    center = ts[0]
 
     if sweep_reverse:
         # this is purely cosmetic for ordering tensor_map dict entries
@@ -429,7 +428,8 @@ def _form_final_tn_from_tensor_sequence(
     if equalize_norms is True:
         new.equalize_norms_()
     elif equalize_norms:
-        new.equalize_norms_(value=equalize_norms)
+        # only rescale the non-isometric tensor, keeping the canonical form
+        new.strip_exponent(center, value=equalize_norms)
 
     return new
 
@@ -514,9 +514,9 @@ def tensor_network_1d_compress_dm(
     canonize : bool, optional
         Dummy argument to match the signature of other compression methods.
     equalize_norms : bool or float, optional
-        Whether to equalize the norms of the tensors after compression. If an
-        explicit value is given, then the norms will be set to that value, and
-        the overall scaling factor will be accumulated into `.exponent`.
+        A float sets the target norm for the orthogonality center and stores
+        the removed scale in ``tn.exponent``. ``True`` distributes the scale
+        across tensors and can change the canonical form.
     inplace : bool, optional
         Whether to perform the compression inplace or not.
     contract_opts : dict, optional
@@ -894,9 +894,9 @@ def tensor_network_1d_compress_zipup(
         Whether to sweep in the reverse direction, resulting in a left
         canonical form instead of right canonical.
     equalize_norms : bool or float, optional
-        Whether to equalize the norms of the tensors after compression. If an
-        explicit value is given, then the norms will be set to that value, and
-        the overall scaling factor will be accumulated into `.exponent`.
+        A float sets the target norm for the orthogonality center and stores
+        the removed scale in ``tn.exponent``. ``True`` distributes the scale
+        across tensors and can change the canonical form.
     contract_opts : dict, optional
         Supplied to :func:`~quimb.tensor.tensor_contract`. Values set here
         take precedence over any defaults.
@@ -1074,7 +1074,8 @@ def _do_direct_sweep(
     if equalize_norms is True:
         tn.equalize_norms_()
     elif equalize_norms:
-        tn.equalize_norms_(value=equalize_norms)
+        # only rescale the non-isometric tensor, keeping the canonical form
+        tn.strip_exponent(tn[site_tags[0]], value=equalize_norms)
 
     return tn
 
@@ -1157,9 +1158,9 @@ def tensor_network_1d_compress_zipup_oversample(
         Whether to sweep in the reverse direction, resulting in a left
         canonical form instead of right canonical.
     equalize_norms : bool or float, optional
-        Whether to equalize the norms of the tensors after compression. If an
-        explicit value is given, then the norms will be set to that value, and
-        the overall scaling factor will be accumulated into `.exponent`.
+        A float sets the target norm for the orthogonality center and stores
+        the removed scale in ``tn.exponent``. ``True`` distributes the scale
+        across tensors and can change the canonical form.
     contract_opts : dict, optional
         Supplied to :func:`~quimb.tensor.tensor_contract`. Values set here
         take precedence over any defaults.
@@ -1316,9 +1317,9 @@ def _do_sweep_compress_from_low_rank_left_envs(
         example ``method="svd:eig"``. Values set here take precedence over
         defaults.
     equalize_norms : bool or float
-        Whether to equalize the norms of the tensors after compression. If an
-        explicit value is given, then the norms will be set to that value, and
-        the overall scaling factor will be accumulated into `.exponent`.
+        A float sets the target norm for the orthogonality center and stores
+        the removed scale in ``tn.exponent``. ``True`` distributes the scale
+        across tensors and can change the canonical form.
     normalize : bool
         Whether to normalize the final tensor network, making use of the fact
         that the output tensor network is in right canonical form.
@@ -1551,9 +1552,9 @@ def tensor_network_1d_compress_sdc(
         Whether to pseudo canonicalize the initial tensor network. This is not
         used by the SDC method, and so ignored.
     equalize_norms : bool or float, optional
-        Whether to equalize the norms of the tensors after compression. If an
-        explicit value is given, then the norms will be set to that value, and
-        the overall scaling factor will be accumulated into `.exponent`.
+        A float sets the target norm for the orthogonality center and stores
+        the removed scale in ``tn.exponent``. ``True`` distributes the scale
+        across tensors and can change the canonical form.
     contract_opts : dict, optional
         Supplied to :func:`~quimb.tensor.tensor_contract`. Values set here
         take precedence over any defaults.
@@ -1752,9 +1753,9 @@ def tensor_network_1d_compress_sdc_oversample(
         Whether to sweep in the reverse direction, resulting in a left
         canonical form instead of right canonical.
     equalize_norms : bool or float, optional
-        Whether to equalize the norms of the tensors after compression. If an
-        explicit value is given, then the norms will be set to that value, and
-        the overall scaling factor will be accumulated into `.exponent`.
+        A float sets the target norm for the orthogonality center and stores
+        the removed scale in ``tn.exponent``. ``True`` distributes the scale
+        across tensors and can change the canonical form.
     contract_opts : dict, optional
         Supplied to :func:`~quimb.tensor.tensor_contract`. Values set here
         take precedence over any defaults.
@@ -1902,9 +1903,9 @@ def tensor_network_1d_compress_sdcr(
         Whether to pseudo canonicalize the initial tensor network. This is not
         used by the SDC method, and so ignored.
     equalize_norms : bool or float, optional
-        Whether to equalize the norms of the tensors after compression. If an
-        explicit value is given, then the norms will be set to that value, and
-        the overall scaling factor will be accumulated into `.exponent`.
+        A float sets the target norm for the orthogonality center and stores
+        the removed scale in ``tn.exponent``. ``True`` distributes the scale
+        across tensors and can change the canonical form.
     contract_opts : dict, optional
         Supplied to :func:`~quimb.tensor.tensor_contract`. Values set here
         take precedence over any defaults.
@@ -2033,9 +2034,9 @@ def tensor_network_1d_compress_sdcr_oversample(
         Whether to sweep in the reverse direction, resulting in a left
         canonical form instead of right canonical.
     equalize_norms : bool or float, optional
-        Whether to equalize the norms of the tensors after compression. If an
-        explicit value is given, then the norms will be set to that value, and
-        the overall scaling factor will be accumulated into `.exponent`.
+        A float sets the target norm for the orthogonality center and stores
+        the removed scale in ``tn.exponent``. ``True`` distributes the scale
+        across tensors and can change the canonical form.
     contract_opts : dict, optional
         Supplied to :func:`~quimb.tensor.tensor_contract`. Values set here
         take precedence over any defaults.
@@ -2184,9 +2185,9 @@ def tensor_network_1d_compress_src(
         Whether to pseudo canonicalize the initial tensor network. This is
         always effectively ``True`` for the SRC method, and so ignored.
     equalize_norms : bool or float, optional
-        Whether to equalize the norms of the tensors after compression. If an
-        explicit value is given, then the norms will be set to that value, and
-        the overall scaling factor will be accumulated into `.exponent`.
+        A float sets the target norm for the orthogonality center and stores
+        the removed scale in ``tn.exponent``. ``True`` distributes the scale
+        across tensors and can change the canonical form.
     contract_opts : dict, optional
         Supplied to :func:`~quimb.tensor.tensor_contract`. Values set here
         take precedence over any defaults.
@@ -2402,9 +2403,9 @@ def tensor_network_1d_compress_src_oversample(
         Whether to sweep in the reverse direction, resulting in a left
         canonical form instead of right canonical.
     equalize_norms : bool or float, optional
-        Whether to equalize the norms of the tensors after compression. If an
-        explicit value is given, then the norms will be set to that value, and
-        the overall scaling factor will be accumulated into `.exponent`.
+        A float sets the target norm for the orthogonality center and stores
+        the removed scale in ``tn.exponent``. ``True`` distributes the scale
+        across tensors and can change the canonical form.
     contract_opts : dict, optional
         Supplied to :func:`~quimb.tensor.tensor_contract`. Values set here
         take precedence over any defaults.
@@ -2560,9 +2561,9 @@ def tensor_network_1d_compress_srcmps(
         Whether to sweep in the reverse direction, resulting in a left
         canonical form instead of right canonical.
     equalize_norms : bool or float, optional
-        Whether to equalize the norms of the tensors after compression. If an
-        explicit value is given, then the norms will be set to that value, and
-        the overall scaling factor will be accumulated into `.exponent`.
+        A float sets the target norm for the orthogonality center and stores
+        the removed scale in ``tn.exponent``. ``True`` distributes the scale
+        across tensors and can change the canonical form.
     contract_opts : dict, optional
         Supplied to :func:`~quimb.tensor.tensor_contract`. Values set here
         take precedence over any defaults.
@@ -2768,9 +2769,9 @@ def tensor_network_1d_compress_srcmps_oversample(
         Whether to sweep in the reverse direction, resulting in a left
         canonical form instead of right canonical.
     equalize_norms : bool or float, optional
-        Whether to equalize the norms of the tensors after compression. If an
-        explicit value is given, then the norms will be set to that value, and
-        the overall scaling factor will be accumulated into `.exponent`.
+        A float sets the target norm for the orthogonality center and stores
+        the removed scale in ``tn.exponent``. ``True`` distributes the scale
+        across tensors and can change the canonical form.
     contract_opts : dict, optional
         Supplied to :func:`~quimb.tensor.tensor_contract`. Values set here
         take precedence over any defaults.
@@ -3655,9 +3656,9 @@ def tensor_network_1d_compress_fit_oversample(
         Whether to sweep in the reverse direction, resulting in a left
         canonical form instead of right canonical.
     equalize_norms : bool or float, optional
-        Whether to equalize the norms of the tensors after compression. If an
-        explicit value is given, then the norms will be set to that value, and
-        the overall scaling factor will be accumulated into `.exponent`.
+        A float sets the target norm for the orthogonality center and stores
+        the removed scale in ``tn.exponent``. ``True`` distributes the scale
+        across tensors and can change the canonical form.
     inplace : bool, optional
         Whether to perform the compression inplace or not.
     compress_opts : dict, optional
@@ -3795,13 +3796,15 @@ def is_canonical_1d_compress(method, **opts):
         The compression method.
     opts
         The other options of the compression. The output is not treated as
-        canonical if ``absorb`` is given, or ``equalize_norms`` is true,
-        either directly or in the nested ``compress_opts``,
-        ``compress_opts_final`` or ``project_opts`` dicts. Each compression
-        function sets its own default ``absorb``, such as ``"left"`` for
-        ``direct``, so that its output is canonical, and a given value may
-        override it. Equalizing the norms rescales the isometries, so they
-        are no longer exactly isometric.
+        canonical if ``absorb`` or ``reduced`` is given, either directly or in
+        the nested ``compress_opts``, ``compress_opts_final`` or
+        ``project_opts`` dicts. Each compression function sets its own
+        defaults for these, such as ``absorb="left"`` and ``reduced="right"``
+        for ``direct``, so that its output is canonical, and a given value may
+        override them. The same holds for ``equalize_norms=True`` given
+        directly, or any true value in the nested dicts, since these rescale
+        the isometries. A float given directly only rescales the
+        orthogonality center, so the output stays canonical.
 
     Returns
     -------
@@ -3809,13 +3812,18 @@ def is_canonical_1d_compress(method, **opts):
     """
     if method not in _TN1D_CANONICAL_COMPRESS_METHODS:
         return False
-    all_opts = [opts] + [
+    if opts.get("equalize_norms", False) is True:
+        return False
+    nested = [
         ensure_dict(opts.get(key, None))
         for key in ("compress_opts", "compress_opts_final", "project_opts")
     ]
-    return not any(
-        (o.get("absorb", None) is not None) or o.get("equalize_norms", False)
-        for o in all_opts
+    if any(o.get("equalize_norms", False) for o in nested):
+        return False
+    return all(
+        o.get(key, None) is None
+        for o in [opts, *nested]
+        for key in ("absorb", "reduced")
     )
 
 
@@ -3921,9 +3929,12 @@ def tensor_network_1d_compress(
         canonical form instead of right canonical (for the fit method, this
         also depends on the last sweep direction).
     equalize_norms : bool or float, optional
-        Whether to equalize the norms of the tensors after compression. If an
-        explicit value is given, then the norms will be set to that value, and
-        the overall scaling factor will be accumulated into `.exponent`.
+        Whether to equalize the norms of the tensors after compression. If a
+        float, the overall scale is accumulated into `.exponent`. Methods that
+        leave a canonical form rescale only the orthogonality center to this
+        value, keeping that form, while other methods rescale every tensor to
+        it. If ``True``, the scale is instead spread equally over all the
+        tensors.
     inplace : bool, optional
         Whether to perform the compression inplace.
     kwargs

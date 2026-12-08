@@ -137,6 +137,19 @@ class TestCircuitMPS:
         samples = list(circ.sample(10, seed=1234))
         assert len(set(samples)) == 2
 
+    @pytest.mark.parametrize("info", [{}, None])
+    def test_gate_separate_info_keeps_cur_orthog(self, info):
+        circ = qtn.CircuitMPS(3)
+        circ.ry(0.4, 0)
+        circ.cnot(0, 1)
+        # moves the center to site 0
+        circ.local_expectation(qu.pauli("Z"), 0)
+        # moves the center to site 2, tracked separately or not at all
+        circ.cnot(1, 2, info=info)
+        # a dtype conversion samples a copy, so finds the center itself
+        expected = list(circ.sample(300, seed=3, dtype="complex128"))
+        assert list(circ.sample(300, seed=3)) == expected
+
     @pytest.mark.parametrize(
         "cls", [qtn.CircuitMPS, qtn.CircuitPermMPS, qtn.CircuitMPSLazy]
     )
@@ -519,6 +532,18 @@ class TestCircuitMPSLazy:
             assert circ.gate_opts["info"]["cur_orthog"] == (9, 9)
         else:
             assert circ.gate_opts["info"]["cur_orthog"] == (0, 0)
+
+    def test_lazymps_fidelity_estimate_equalize_norms(self):
+        gates = random_lattice_gates(10, num_layers=2, seed=1234)
+        circ = qtn.CircuitMPSLazy(10, max_bond=8)
+        circ.apply_gates(gates)
+        expected = circ.fidelity_estimate()
+        circ = qtn.CircuitMPSLazy(
+            10, max_bond=8, compress_opts={"equalize_norms": 1.0}
+        )
+        circ.apply_gates(gates)
+        # the norm is now partly held in the exponent
+        assert circ.fidelity_estimate() == pytest.approx(expected)
 
     @pytest.mark.parametrize(
         "method, opts",

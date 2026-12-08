@@ -2994,6 +2994,9 @@ class MatrixProductState(TensorNetwork1DVector, TensorNetwork1DFlat):
 
         # the rest of the chain is now the identity
         k = self[min(where) : max(where) + 1]
+        if (normalized is not True) or (get == "tn"):
+            # selecting drops the exponent, which only cancels if normalized
+            k.exponent = self.exponent
         return k.partial_trace_exact(
             where, normalized=normalized, get=get, **contract_opts
         )
