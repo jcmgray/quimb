@@ -905,7 +905,8 @@ class TestMatrixProductState:
         # a float only rescales the center, so it stays a single site
         assert info["cur_orthog"] == (2, 2)
         assert psi.calc_current_orthog_center() == (2, 2)
-        assert psi.distance(expected) == pytest.approx(0.0, abs=1e-10)
+        # distance has a sqrt(eps) floor, from cancellation in 2 - 2 <a|b>
+        assert psi.distance(expected) == pytest.approx(0.0, abs=1e-6)
 
     def test_sample_configuration(self):
         psi = qtn.MPS_rand_state(10, 7)
