@@ -664,15 +664,26 @@ def tensor_split(
     """
     check_opt("get", get, _VALID_SPLIT_GET)
 
+    t_inds = T.inds
     if left_inds is None:
-        left_inds = oset(T.inds) - oset(right_inds)
-    else:
-        left_inds = tags_to_oset(left_inds)
+        r_set = (
+            {right_inds}
+            if isinstance(right_inds, (str, int))
+            else set(right_inds)
+        )
+        left_inds = tuple(i for i in t_inds if i not in r_set)
+    elif isinstance(left_inds, (str, int)):
+        left_inds = (left_inds,)
+    elif type(left_inds) is not tuple:
+        left_inds = tuple(dict.fromkeys(left_inds))
 
     if right_inds is None:
-        right_inds = oset(T.inds) - oset(left_inds)
-    else:
-        right_inds = tags_to_oset(right_inds)
+        l_set = set(left_inds)
+        right_inds = tuple(i for i in t_inds if i not in l_set)
+    elif isinstance(right_inds, (str, int)):
+        right_inds = (right_inds,)
+    elif type(right_inds) is not tuple:
+        right_inds = tuple(dict.fromkeys(right_inds))
 
     nleft = len(left_inds)
     nright = len(right_inds)
@@ -682,17 +693,42 @@ def tensor_split(
         right_dims = T.rdims
         array = T
     else:
-        TT = T.transpose(*left_inds, *right_inds)
-        left_dims = TT.shape[:nleft]
-        right_dims = TT.shape[nleft:]
+        target_inds = left_inds + right_inds
+        data = T._data
+        if t_inds != target_inds:
+            ind_pos = {ind: i for i, ind in enumerate(t_inds)}
+            if len(ind_pos) != len(target_inds) or any(
+                i not in ind_pos for i in target_inds
+            ):
+                raise ValueError(
+                    "'output_inds' must be permutation of the current"
+                    f" tensor indices, but {set(t_inds)} != {set(target_inds)}"
+                )
+            perm = tuple(ind_pos[i] for i in target_inds)
+            data = (
+                data.transpose(perm)
+                if type(data) is np.ndarray
+                else do("transpose", data, perm)
+            )
+        shape = data.shape
+        left_dims = shape[:nleft]
+        right_dims = shape[nleft:]
 
         if (nleft, nright) != (1, 1):
-            # need to fuse into matrix
-            array = do(
-                "fuse", TT.data, range(nleft), range(nleft, nleft + nright)
-            )
+            if type(data) is np.ndarray:
+                dl = 1
+                for d in left_dims:
+                    dl *= d
+                dr = 1
+                for d in right_dims:
+                    dr *= d
+                array = data.reshape((dl, dr))
+            else:
+                array = do(
+                    "fuse", data, range(nleft), range(nleft, nleft + nright)
+                )
         else:
-            array = TT.data
+            array = data
 
     if get == "values":
         s = array_svals(array, method=method, **kwargs)
@@ -715,12 +751,16 @@ def tensor_split(
     # note `s` itself will be None unless `absorb=None` is specified
 
     if nleft != 1 and left is not None:
-        # unfuse dangling left indices
-        left = unfuse(left, axis=0, axis_dims=left_dims)
+        if type(left) is np.ndarray:
+            left = left.reshape((*left_dims, left.shape[1]))
+        else:
+            left = unfuse(left, axis=0, axis_dims=left_dims)
 
     if nright != 1 and right is not None:
-        # unfuse dangling right indices
-        right = unfuse(right, axis=1, axis_dims=right_dims)
+        if type(right) is np.ndarray:
+            right = right.reshape((right.shape[0], *right_dims))
+        else:
+            right = unfuse(right, axis=1, axis_dims=right_dims)
 
     if get == "arrays":
         if absorb is None:
@@ -745,11 +785,12 @@ def tensor_split(
     # check if we have created left and/or right isometric tensors
     left_isom, right_isom = parse_split_left_right_isom(method, absorb)
 
+    t_tags = T._tags
     if left is not None:
         Tl = Tensor(
             data=left,
             inds=(*left_inds, bond_ind_l),
-            tags=T.tags | tags_to_oset(ltags),
+            tags=t_tags if ltags is None else (t_tags | tags_to_oset(ltags)),
             left_inds=left_inds if left_isom else None,
         )
     else:
@@ -759,7 +800,7 @@ def tensor_split(
         Tr = Tensor(
             data=right,
             inds=(bond_ind_r, *right_inds),
-            tags=T.tags | tags_to_oset(rtags),
+            tags=t_tags if rtags is None else (t_tags | tags_to_oset(rtags)),
             left_inds=right_inds if right_isom else None,
         )
     else:
