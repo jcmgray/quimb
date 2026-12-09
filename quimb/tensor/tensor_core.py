@@ -2134,19 +2134,20 @@ class Tensor:
         self._set_tags(tags)
         self._set_left_inds(left_inds)
 
-        if do("ndim", self._data) != len(self._inds):
+        ndim = self._data.ndim if type(self._data) is np.ndarray else do("ndim", self._data)
+        if ndim != len(self._inds):
             raise ValueError(
                 f"Wrong number of inds, {self.inds}, supplied for array"
                 f" of shape {self._data.shape}."
             )
-        if self.left_inds and any(i not in self.inds for i in self.left_inds):
+        if self._left_inds and any(i not in self._inds for i in self._left_inds):
             raise ValueError(
-                f"The 'left' indices {self.left_inds} are not "
-                f"found in {self.inds}."
+                f"The 'left' indices {self._left_inds} are not "
+                f"found in {self._inds}."
             )
 
     def _set_data(self, data):
-        self._data = asarray(data)
+        self._data = data if type(data) is np.ndarray else asarray(data)
 
     def _set_inds(self, inds):
         self._inds = tuple(inds)
@@ -2317,14 +2318,19 @@ class Tensor:
             self._left_inds = None
 
         if "inds" in kwargs:
-            inds = tuple(kwargs.pop("inds"))
+            inds = kwargs.pop("inds")
+            if type(inds) is not tuple:
+                inds = tuple(inds)
             # if this tensor has owners, update their ``ind_map``, but only if
             #     the indices are actually being changed not just permuted
-            old_inds = oset(self.inds)
-            new_inds = oset(inds)
-            if (old_inds != new_inds) and self.check_owners():
-                for ref, tid in self._owners.values():
-                    ref()._modify_tensor_inds(old_inds, new_inds, tid)
+            if self._owners and inds != self._inds:
+                old_set = set(self._inds)
+                new_set = set(inds)
+                if (old_set != new_set) and self.check_owners():
+                    old_inds = oset(self._inds)
+                    new_inds = oset(inds)
+                    for ref, tid in self._owners.values():
+                        ref()._modify_tensor_inds(old_inds, new_inds, tid)
 
             self._inds = inds
             self._left_inds = None
@@ -2332,9 +2338,9 @@ class Tensor:
         if "tags" in kwargs:
             tags = tags_to_oset(kwargs.pop("tags"))
             # if this tensor has owners, update their ``tag_map``.
-            if self.check_owners():
+            if self._owners and self.check_owners():
                 for ref, tid in self._owners.values():
-                    ref()._modify_tensor_tags(self.tags, tags, tid)
+                    ref()._modify_tensor_tags(self._tags, tags, tid)
 
             self._tags = tags
 
@@ -2344,13 +2350,14 @@ class Tensor:
         if kwargs:
             raise ValueError(f"Option(s) {kwargs} not valid.")
 
-        if len(self.inds) != do("ndim", self.data):
+        ndim = self._data.ndim if type(self._data) is np.ndarray else do("ndim", self._data)
+        if len(self._inds) != ndim:
             raise ValueError(
                 "Mismatch between number of data dimensions and "
                 "number of indices supplied."
             )
 
-        if self.left_inds and any(i not in self.inds for i in self.left_inds):
+        if self._left_inds and any(i not in self._inds for i in self._left_inds):
             raise ValueError(
                 f"The 'left' indices {self.left_inds} are "
                 f"not found in {self.inds}."
@@ -2975,9 +2982,16 @@ class Tensor:
                 f" tensor indices, but {set(t.inds)} != {set(output_inds)}"
             )
 
-        current_ind_map = {ind: i for i, ind in enumerate(t.inds)}
+        current_ind_map = {ind: i for i, ind in enumerate(t._inds)}
         perm = tuple(current_ind_map[i] for i in output_inds)
-        t.modify(apply=lambda x: do("transpose", x, perm), inds=output_inds)
+        data = t._data
+        t._data = (
+            data.transpose(perm)
+            if type(data) is np.ndarray
+            else do("transpose", data, perm)
+        )
+        t._inds = output_inds
+        t._left_inds = None
         return t
 
     transpose_ = functools.partialmethod(transpose, inplace=True)
