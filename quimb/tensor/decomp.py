@@ -171,12 +171,15 @@ def array_split(
         renorm,
     )
 
+    if type(x) is np.ndarray:
+        if method == "svd" and not kwargs and x.ndim == 2:
+            return svd_truncated_numpy(x, info=info, **split_opts)
+    elif method in _DENSE_ONLY_METHODS and isinstance(x, spla.LinearOperator):
+        x = x.to_dense()
+
     if info is not None:
         # inject info dict for extra info returns (e.g. truncation error)
         kwargs["info"] = info
-
-    if method in _DENSE_ONLY_METHODS and isinstance(x, spla.LinearOperator):
-        x = x.to_dense()
 
     return _SPLIT_FNS[method](x, **split_opts, **kwargs)
 
