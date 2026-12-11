@@ -1,11 +1,12 @@
-from .decomp import array_split
-import numpy as np
 """Functionality relating to *gating* tensor networks, i.e. applying a 'gate' -
 typically a local operator described by a raw array - to one or more indices in
 the network, maintaining the outer index structure by appropriate reindexing.
 """
 
 import autoray as ar
+import numpy as np
+
+from .decomp import array_split
 
 from .tensor_core import (
     PArray,
@@ -34,6 +35,151 @@ def _tensor_network_gate_inds_basic(
     transpose=False,
     **compress_opts,
 ):
+    # Direct fast path for 2-site dense numpy eager-split gates (common in TEBD):
+    # avoids rand_uuid, reindex_map, TG Tensor allocation, _get_tids_from_inds,
+    # _inds_get, and group_inds.
+    if (
+        ng == 2
+        and not isparam
+        and type(G) is np.ndarray
+        and G.ndim == 4
+        and (contract == "split" or contract == "reduce-split")
+        and (
+            not compress_opts
+            or set(compress_opts).issubset(
+                {"method", "cutoff", "cutoff_mode", "max_bond", "absorb", "renorm"}
+            )
+        )
+    ):
+        ixl, ixr = inds
+        imap = tn.ind_map
+        tids_l = imap.get(ixl)
+        tids_r = imap.get(ixr)
+        if tids_l and tids_r and len(tids_l) == 1 and len(tids_r) == 1:
+            tid_l = next(iter(tids_l))
+            tid_r = next(iter(tids_r))
+            if tid_l != tid_r:
+                tmap = tn.tensor_map
+                tl = tmap[tid_l]
+                tr = tmap[tid_r]
+                tl_data = tl._data
+                tr_data = tr._data
+                tl_inds = tl._inds
+                tr_inds = tr._inds
+                if (
+                    type(tl_data) is np.ndarray
+                    and type(tr_data) is np.ndarray
+                    and len(tl_inds) <= 3
+                    and len(tr_inds) <= 3
+                ):
+                    # Find single shared bond
+                    bix = None
+                    n_shared = 0
+                    for ix in tl_inds:
+                        if ix in tr_inds:
+                            bix = ix
+                            n_shared += 1
+                    if n_shared == 1:
+                        pos_bl = tl_inds.index(bix)
+                        pos_br = tr_inds.index(bix)
+                        ndim_l = tl_data.ndim
+                        ndim_r = tr_data.ndim
+                        tl_m = (
+                            tl_data
+                            if pos_bl == ndim_l - 1
+                            else tl_data.transpose(
+                                tuple(i for i in range(ndim_l) if i != pos_bl) + (pos_bl,)
+                            )
+                        )
+                        tr_m = (
+                            tr_data
+                            if pos_br == 0
+                            else tr_data.transpose(
+                                (pos_br,) + tuple(i for i in range(ndim_r) if i != pos_br)
+                            )
+                        )
+                        sh_l = tl_m.shape[:-1]
+                        sh_r = tr_m.shape[1:]
+                        d_b = tl_m.shape[-1]
+                        ab = (tl_m.reshape(-1, d_b) @ tr_m.reshape(d_b, -1)).reshape(
+                            sh_l + sh_r
+                        )
+
+                        l_outer = tl_inds[:pos_bl] + tl_inds[pos_bl + 1 :]
+                        r_outer = tr_inds[:pos_br] + tr_inds[pos_br + 1 :]
+                        ab_inds = l_outer + r_outer
+                        pos_l = ab_inds.index(ixl)
+                        pos_r = ab_inds.index(ixr)
+
+                        ndim_ab = ab.ndim
+                        ab_keep = tuple(
+                            i for i in range(ndim_ab) if i != pos_l and i != pos_r
+                        )
+                        ab_perm = ab_keep + (pos_l, pos_r)
+                        ab_m = (
+                            ab
+                            if ab_perm == tuple(range(ndim_ab))
+                            else ab.transpose(ab_perm)
+                        )
+                        # G has shape (out_l, out_r, in_l, in_r) if not transpose else (in_l, in_r, out_l, out_r)
+                        if transpose:
+                            tg_m = G
+                            sh_tg_keep = G.shape[2:]
+                        else:
+                            tg_m = G.transpose((2, 3, 0, 1))
+                            sh_tg_keep = G.shape[:2]
+                        sh_ab_keep = ab_m.shape[:-2]
+                        d_lr = ab_m.shape[-2] * ab_m.shape[-1]
+                        data = (ab_m.reshape(-1, d_lr) @ tg_m.reshape(d_lr, -1)).reshape(
+                            sh_ab_keep + sh_tg_keep
+                        )
+                        out_inds = tuple(ab_inds[i] for i in ab_keep) + (ixl, ixr)
+                        target_inds = ab_inds
+                        if out_inds != target_inds:
+                            perm = tuple(out_inds.index(ix) for ix in target_inds)
+                            data = data.transpose(perm)
+                        n_l = len(l_outer)
+                        shape = data.shape
+                        shape_l = shape[:n_l]
+                        shape_r = shape[n_l:]
+                        dl = 1
+                        for d in shape_l:
+                            dl *= d
+                        dr = 1
+                        for d in shape_r:
+                            dr *= d
+                        left, s, right = array_split(data.reshape(dl, dr), **compress_opts)
+                        new_d = left.shape[1]
+                        left = left.reshape(shape_l + (new_d,))
+                        if pos_bl != n_l:
+                            inv_l = (
+                                tuple(range(pos_bl))
+                                + (n_l,)
+                                + tuple(range(pos_bl, n_l))
+                            )
+                            left = left.transpose(inv_l)
+                        right = right.reshape((new_d,) + shape_r)
+                        if pos_br != 0:
+                            n_r = len(r_outer)
+                            inv_r = (
+                                tuple(range(1, pos_br + 1))
+                                + (0,)
+                                + tuple(range(pos_br + 1, n_r + 1))
+                            )
+                            right = right.transpose(inv_r)
+                        if s is not None and info is not None:
+                            info["singular_values", bix] = s
+                        tl._data = left
+                        tl._left_inds = None
+                        tr._data = right
+                        tr._left_inds = None
+                        if tags is not None:
+                            t_oset = tags_to_oset(tags)
+                            if t_oset:
+                                tl.add_tag(t_oset)
+                                tr.add_tag(t_oset)
+                        return tn
+
     tags = tags_to_oset(tags)
 
     if (ng == 1) and contract:
