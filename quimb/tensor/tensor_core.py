@@ -1973,15 +1973,16 @@ def group_inds(
     """
     left_inds, shared_inds, right_inds = [], [], []
 
-    if isinstance(t1, TensorNetwork):
-        inds1 = t1._outer_inds
-    else:
-        inds1 = t1.inds
-
-    if isinstance(t2, TensorNetwork):
-        inds2 = t2._outer_inds
-    else:
-        inds2 = t2.inds
+    inds1 = (
+        t1._inds
+        if type(t1) is Tensor
+        else (t1._outer_inds if isinstance(t1, TensorNetwork) else t1.inds)
+    )
+    inds2 = (
+        t2._inds
+        if type(t2) is Tensor
+        else (t2._outer_inds if isinstance(t2, TensorNetwork) else t2.inds)
+    )
 
     for ix in inds1:
         if ix in inds2:
@@ -5762,6 +5763,11 @@ class TensorNetwork:
         -------
         set[str]
         """
+        if type(tags) is str and (which == "all" or which == "any"):
+            tids = self.tag_map.get(tags)
+            if tids is not None:
+                return tids.copy()
+            return oset()
         if tags in (None, ..., all):
             return tuple(self.tensor_map)
         else:
@@ -5771,6 +5777,11 @@ class TensorNetwork:
 
     def _get_tids_from_inds(self, inds, which="all"):
         """Like ``_get_tids_from_tags`` but specify inds instead."""
+        if type(inds) is str and (which == "all" or which == "any"):
+            tids = self.ind_map.get(inds)
+            if tids is not None:
+                return tids.copy()
+            return oset()
         inds = tags_to_oset(inds)
         return self._get_tids_from(self.ind_map, inds, which)
 
