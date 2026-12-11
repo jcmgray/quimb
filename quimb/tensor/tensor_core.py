@@ -950,6 +950,52 @@ def tensor_canonize_bond(
         outer, _ = tn.gauge_simple_insert(gauges, smudge=gauge_smudge)
         gauges.pop(bond_ind, None)
 
+    # Fast path for dense numpy bond canonization (no swap_inds, no gauges,
+    # standard QR absorb='right' with cutoff=0.0): avoids allocating 3 intermediate
+    # Tensor objects, cotengra contraction, and transpose_like_.
+    if (
+        swap_inds is None
+        and gauges is None
+        and type(ta._data) is np.ndarray
+        and type(tb._data) is np.ndarray
+        and split_opts.get("absorb") == "right"
+        and split_opts.get("cutoff", 0.0) == 0.0
+        and split_opts.get("method", "qr") == "qr"
+        and len(split_opts) <= 3
+        and set(split_opts).issubset({"absorb", "cutoff", "method"})
+    ):
+        ta_data = ta._data
+        tb_data = tb._data
+        ta_inds = ta._inds
+        tb_inds = tb._inds
+        pos_a = ta_inds.index(bond_ind)
+        pos_b = tb_inds.index(bond_ind)
+        ndim_a = ta_data.ndim
+        ndim_b = tb_data.ndim
+
+        if pos_a != ndim_a - 1:
+            ta_moved = np.moveaxis(ta_data, pos_a, -1)
+        else:
+            ta_moved = ta_data
+        shape_a = ta_moved.shape
+        d_b = shape_a[-1]
+        mat = ta_moved.reshape(-1, d_b)
+        Q, _, R = array_split(mat, method="qr", cutoff=0.0, absorb="right")
+        new_d = Q.shape[1]
+        Q = Q.reshape(shape_a[:-1] + (new_d,))
+        if pos_a != ndim_a - 1:
+            Q = np.moveaxis(Q, -1, pos_a)
+
+        tb_new_data = np.tensordot(R, tb_data, axes=((1,), (pos_b,)))
+        if pos_b != 0:
+            tb_new_data = np.moveaxis(tb_new_data, 0, pos_b)
+
+        ta._data = Q
+        ta._left_inds = lix
+        tb._data = tb_new_data
+        tb._left_inds = None
+        return
+
     tmp_bnd = rand_uuid()
 
     ta_Q, ta_R = tensor_split(
