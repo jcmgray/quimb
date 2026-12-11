@@ -6211,6 +6211,15 @@ class TensorNetwork:
         -------
         Tensor or sequence of Tensors
         """
+        if type(tags) is str:
+            tids = self.tag_map.get(tags)
+            if not tids:
+                raise KeyError(f"Couldn't find any tensors matching {tags}.")
+            tmap = self.tensor_map
+            if len(tids) == 1:
+                return tmap[next(iter(tids))]
+            return tuple(tmap[n] for n in tids)
+
         if isinstance(tags, slice):
             return self.select_any(self.maybe_convert_coo(tags))
 
