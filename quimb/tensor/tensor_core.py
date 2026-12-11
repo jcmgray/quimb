@@ -3132,7 +3132,9 @@ class Tensor:
         transpose
         """
         t = self if inplace else self.copy()
-        diff_ix = set(t.inds) - set(other.inds)
+        if t._inds == other._inds:
+            return t
+        diff_ix = set(t._inds) - set(other._inds)
 
         if len(diff_ix) > 1:
             raise ValueError(
@@ -13004,10 +13006,16 @@ class TNLinearOperator(spla.LinearOperator):
         super().__init__(dtype=self._tensors[0].dtype, shape=(ld, rd))
 
     def _matvec(self, vec):
-        in_data = do("reshape", vec, self.rdims)
+        in_data = (
+            vec.reshape(self.rdims)
+            if type(vec) is np.ndarray
+            else do("reshape", vec, self.rdims)
+        )
 
         if self.is_conj:
-            in_data = conj(in_data)
+            in_data = (
+                in_data.conj() if type(in_data) is np.ndarray else conj(in_data)
+            )
 
         # cache the contractor
         if "matvec" not in self._contractors:
@@ -13031,10 +13039,16 @@ class TNLinearOperator(spla.LinearOperator):
 
     def _matmat(self, mat):
         d = mat.shape[-1]
-        in_data = do("reshape", mat, (*self.rdims, d))
+        in_data = (
+            mat.reshape((*self.rdims, d))
+            if type(mat) is np.ndarray
+            else do("reshape", mat, (*self.rdims, d))
+        )
 
         if self.is_conj:
-            in_data = conj(in_data)
+            in_data = (
+                in_data.conj() if type(in_data) is np.ndarray else conj(in_data)
+            )
 
         # for matmat need different contraction scheme for different d sizes
         key = f"matmat_{d}"
