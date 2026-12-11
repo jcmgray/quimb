@@ -419,6 +419,67 @@ def tensor_contract(
     -------
     scalar or Tensor
     """
+    # Fast path for contracting 2 dense numpy tensors (bypasses cotengra + autoray)
+    if (
+        len(tensors) == 2
+        and get is None
+        and not strip_exponent
+        and exponent is None
+        and not contract_opts
+        and (backend is None or backend == "numpy")
+    ):
+        t1, t2 = tensors
+        a1 = t1._data
+        a2 = t2._data
+        if type(a1) is np.ndarray and type(a2) is np.ndarray:
+            i1 = t1._inds
+            i2 = t2._inds
+            # Ensure no repeated indices within either tensor (trace / diagonal)
+            s1 = set(i1)
+            s2 = set(i2)
+            if len(s1) == len(i1) and len(s2) == len(i2):
+                shared = s1 & s2
+                if output_inds is None:
+                    ax1 = []
+                    ax2 = []
+                    rem1 = []
+                    i2_pos = {ix: j for j, ix in enumerate(i2)}
+                    for j, ix in enumerate(i1):
+                        if ix in shared:
+                            ax1.append(j)
+                            ax2.append(i2_pos[ix])
+                        else:
+                            rem1.append(ix)
+                    rem_inds = tuple(rem1) + tuple(ix for ix in i2 if ix not in shared)
+                    out = np.tensordot(a1, a2, axes=(ax1, ax2))
+                    if not rem_inds and not preserve_tensor:
+                        return maybe_realify_scalar(out)
+                    tags = oset() if drop_tags else (t1._tags | t2._tags)
+                    return Tensor(data=out, inds=rem_inds, tags=tags)
+                else:
+                    inds_out = tuple(output_inds)
+                    rem_set = (s1 ^ s2)
+                    if len(inds_out) == len(rem_set) and set(inds_out) == rem_set:
+                        ax1 = []
+                        ax2 = []
+                        rem1 = []
+                        i2_pos = {ix: j for j, ix in enumerate(i2)}
+                        for j, ix in enumerate(i1):
+                            if ix in shared:
+                                ax1.append(j)
+                                ax2.append(i2_pos[ix])
+                            else:
+                                rem1.append(ix)
+                        rem_inds = tuple(rem1) + tuple(ix for ix in i2 if ix not in shared)
+                        out = np.tensordot(a1, a2, axes=(ax1, ax2))
+                        if rem_inds != inds_out:
+                            pos_map = {ix: j for j, ix in enumerate(rem_inds)}
+                            out = out.transpose(tuple(pos_map[ix] for ix in inds_out))
+                        if not inds_out and not preserve_tensor:
+                            return maybe_realify_scalar(out)
+                        tags = oset() if drop_tags else (t1._tags | t2._tags)
+                        return Tensor(data=out, inds=inds_out, tags=tags)
+
     inds, shapes, arrays = zip(*((t.inds, t.shape, t.data) for t in tensors))
 
     if output_inds is None:
