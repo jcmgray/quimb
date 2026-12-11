@@ -416,10 +416,21 @@ def maybe_factor_gate(
     """Possibly reshape gate ``G``, if it has been supplied as a matrix with
     'fused' dimensions, into a tensor with separate physical dimensions.
     """
+    ng = len(inds)
+    if type(G) is np.ndarray:
+        if G.ndim == 2 * ng:
+            return G
+        if tn is None:
+            dg = round(G.size ** (1 / (2 * ng)))
+            return G.reshape((dg,) * (2 * ng))
+        tmap = tn.tensor_map
+        imap = tn.ind_map
+        dims = tuple(tmap[next(iter(imap[ix]))].ind_size(ix) for ix in inds)
+        return G.reshape(dims * 2)
+
     if xp is None:
         xp = ar.get_namespace(G)
 
-    ng = len(inds)
     ndimG = xp.ndim(G)
 
     if ndimG != 2 * ng:
