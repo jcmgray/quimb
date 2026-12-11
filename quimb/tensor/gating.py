@@ -158,7 +158,25 @@ def _tensor_network_gate_inds_eager_split(
             tr_inds = tr._inds
             pos_bl = tl_inds.index(bix)
             pos_br = tr_inds.index(bix)
-            ab = np.tensordot(tl_data, tr_data, axes=((pos_bl,), (pos_br,)))
+            ndim_l = tl_data.ndim
+            ndim_r = tr_data.ndim
+            if pos_bl != ndim_l - 1:
+                tl_m = tl_data.transpose(
+                    tuple(i for i in range(ndim_l) if i != pos_bl) + (pos_bl,)
+                )
+            else:
+                tl_m = tl_data
+            if pos_br != 0:
+                tr_m = tr_data.transpose(
+                    (pos_br,) + tuple(i for i in range(ndim_r) if i != pos_br)
+                )
+            else:
+                tr_m = tr_data
+            sh_l = tl_m.shape[:-1]
+            sh_r = tr_m.shape[1:]
+            d_b = tl_m.shape[-1]
+            ab = (tl_m.reshape(-1, d_b) @ tr_m.reshape(d_b, -1)).reshape(sh_l + sh_r)
+
             l_outer = tl_inds[:pos_bl] + tl_inds[pos_bl + 1 :]
             r_outer = tr_inds[:pos_br] + tr_inds[pos_br + 1 :]
             ab_inds = l_outer + r_outer
@@ -166,11 +184,22 @@ def _tensor_network_gate_inds_eager_split(
             pos_r = ab_inds.index(ixr)
             pos_gl = tg_inds.index(nl)
             pos_gr = tg_inds.index(nr)
-            data = np.tensordot(ab, tg_data, axes=((pos_l, pos_r), (pos_gl, pos_gr)))
-            out_inds = tuple(
-                ix for i, ix in enumerate(ab_inds) if i != pos_l and i != pos_r
-            ) + tuple(
-                ix for i, ix in enumerate(tg_inds) if i != pos_gl and i != pos_gr
+
+            ndim_ab = ab.ndim
+            ab_keep = tuple(i for i in range(ndim_ab) if i != pos_l and i != pos_r)
+            ab_perm = ab_keep + (pos_l, pos_r)
+            ab_m = ab.transpose(ab_perm) if ab_perm != tuple(range(ndim_ab)) else ab
+            tg_keep = tuple(i for i in range(4) if i != pos_gl and i != pos_gr)
+            tg_perm = (pos_gl, pos_gr) + tg_keep
+            tg_m = tg_data.transpose(tg_perm) if tg_perm != (0, 1, 2, 3) else tg_data
+            sh_ab_keep = ab_m.shape[:-2]
+            d_lr = ab_m.shape[-2] * ab_m.shape[-1]
+            sh_tg_keep = tg_m.shape[2:]
+            data = (ab_m.reshape(-1, d_lr) @ tg_m.reshape(d_lr, -1)).reshape(
+                sh_ab_keep + sh_tg_keep
+            )
+            out_inds = tuple(ab_inds[i] for i in ab_keep) + tuple(
+                tg_inds[i] for i in tg_keep
             )
             # Permute data directly into (*l_outer, *r_outer) order
             target_inds = l_outer + r_outer
