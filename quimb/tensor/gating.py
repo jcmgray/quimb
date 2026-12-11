@@ -1,3 +1,4 @@
+from .decomp import array_split
 import numpy as np
 """Functionality relating to *gating* tensor networks, i.e. applying a 'gate' -
 typically a local operator described by a raw array - to one or more indices in
@@ -131,7 +132,8 @@ def _tensor_network_gate_inds_eager_split(
         #      ╱   ╱          ╱   ╱
         #
 
-        # fast path for dense numpy 2-site gate contraction (bypasses reindex + cotengra)
+        # fast path for dense numpy 2-site gate contraction + split
+        # (bypasses reindex, cotengra, intermediate Tensor allocations, and transpose_like_)
         tl_data = tl._data
         tr_data = tr._data
         tg_data = TG._data
@@ -143,6 +145,12 @@ def _tensor_network_gate_inds_eager_split(
             and len(tg_inds) == 4
             and ixl in reindex_map
             and ixr in reindex_map
+            and (
+                not compress_opts
+                or set(compress_opts).issubset(
+                    {"method", "cutoff", "cutoff_mode", "max_bond", "absorb", "renorm"}
+                )
+            )
         ):
             nl = reindex_map[ixl]
             nr = reindex_map[ixr]
@@ -151,12 +159,9 @@ def _tensor_network_gate_inds_eager_split(
             pos_bl = tl_inds.index(bix)
             pos_br = tr_inds.index(bix)
             ab = np.tensordot(tl_data, tr_data, axes=((pos_bl,), (pos_br,)))
-            ab_inds = (
-                tl_inds[:pos_bl]
-                + tl_inds[pos_bl + 1 :]
-                + tr_inds[:pos_br]
-                + tr_inds[pos_br + 1 :]
-            )
+            l_outer = tl_inds[:pos_bl] + tl_inds[pos_bl + 1 :]
+            r_outer = tr_inds[:pos_br] + tr_inds[pos_br + 1 :]
+            ab_inds = l_outer + r_outer
             pos_l = ab_inds.index(ixl)
             pos_r = ab_inds.index(ixr)
             pos_gl = tg_inds.index(nl)
@@ -167,12 +172,47 @@ def _tensor_network_gate_inds_eager_split(
             ) + tuple(
                 ix for i, ix in enumerate(tg_inds) if i != pos_gl and i != pos_gr
             )
-            tlGr = Tensor(data=data, inds=out_inds)
-        else:
-            # contract with new gate tensor
-            tlGr = tensor_contract(
-                tl.reindex(reindex_map), tr.reindex(reindex_map), TG
-            )
+            # Permute data directly into (*l_outer, *r_outer) order
+            target_inds = l_outer + r_outer
+            if out_inds != target_inds:
+                perm = tuple(out_inds.index(ix) for ix in target_inds)
+                data = data.transpose(perm)
+            n_l = len(l_outer)
+            shape = data.shape
+            shape_l = shape[:n_l]
+            shape_r = shape[n_l:]
+            dl = 1
+            for d in shape_l:
+                dl *= d
+            dr = 1
+            for d in shape_r:
+                dr *= d
+            left, s, right = array_split(data.reshape(dl, dr), **compress_opts)
+            new_d = left.shape[1]
+            left = left.reshape(shape_l + (new_d,))
+            if pos_bl != n_l:
+                inv_l = tuple(range(pos_bl)) + (n_l,) + tuple(range(pos_bl, n_l))
+                left = left.transpose(inv_l)
+            right = right.reshape((new_d,) + shape_r)
+            if pos_br != 0:
+                n_r = len(r_outer)
+                inv_r = tuple(range(1, pos_br + 1)) + (0,) + tuple(range(pos_br + 1, n_r + 1))
+                right = right.transpose(inv_r)
+            if s is not None and info is not None:
+                info["singular_values", bix] = s
+            tl._data = left
+            tl._left_inds = None
+            tr._data = right
+            tr._left_inds = None
+            if TG._tags:
+                tl.add_tag(TG._tags)
+                tr.add_tag(TG._tags)
+            return
+
+        # contract with new gate tensor
+        tlGr = tensor_contract(
+            tl.reindex(reindex_map), tr.reindex(reindex_map), TG
+        )
 
         # decompose back into two tensors
         tln, *maybe_svals, trn = tlGr.split(
