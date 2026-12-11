@@ -72,6 +72,7 @@ from .contraction import (
     inds_to_symbols,
 )
 from .decomp import (
+    _qr_stabilized_numba,
     array_split,
     array_svals,
     compute_oblique_projectors,
@@ -974,21 +975,34 @@ def tensor_canonize_bond(
         ndim_b = tb_data.ndim
 
         if pos_a != ndim_a - 1:
-            ta_moved = np.moveaxis(ta_data, pos_a, -1)
+            perm_a = tuple(i for i in range(ndim_a) if i != pos_a) + (pos_a,)
+            ta_moved = ta_data.transpose(perm_a)
         else:
             ta_moved = ta_data
         shape_a = ta_moved.shape
         d_b = shape_a[-1]
         mat = ta_moved.reshape(-1, d_b)
-        Q, _, R = array_split(mat, method="qr", cutoff=0.0, absorb="right")
+        if mat.dtype.kind in ("f", "c"):
+            Q, _, R = _qr_stabilized_numba(np.ascontiguousarray(mat))
+        else:
+            Q, _, R = array_split(mat, method="qr", cutoff=0.0, absorb="right")
         new_d = Q.shape[1]
         Q = Q.reshape(shape_a[:-1] + (new_d,))
         if pos_a != ndim_a - 1:
-            Q = np.moveaxis(Q, -1, pos_a)
+            inv_perm_a = tuple(range(pos_a)) + (ndim_a - 1,) + tuple(range(pos_a, ndim_a - 1))
+            Q = Q.transpose(inv_perm_a)
 
-        tb_new_data = np.tensordot(R, tb_data, axes=((1,), (pos_b,)))
-        if pos_b != 0:
-            tb_new_data = np.moveaxis(tb_new_data, 0, pos_b)
+        shape_b = tb_data.shape
+        if pos_b == 0:
+            tb_new_data = (R @ tb_data.reshape(d_b, -1)).reshape((new_d,) + shape_b[1:])
+        elif pos_b == ndim_b - 1:
+            tb_new_data = (tb_data.reshape(-1, d_b) @ R.T).reshape(shape_b[:-1] + (new_d,))
+        else:
+            perm_b = (pos_b,) + tuple(i for i in range(ndim_b) if i != pos_b)
+            tb_m = tb_data.transpose(perm_b)
+            tb_new_data = (R @ tb_m.reshape(d_b, -1)).reshape((new_d,) + tb_m.shape[1:])
+            inv_perm_b = tuple(range(1, pos_b + 1)) + (0,) + tuple(range(pos_b + 1, ndim_b))
+            tb_new_data = tb_new_data.transpose(inv_perm_b)
 
         ta._data = Q
         ta._left_inds = lix
