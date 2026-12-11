@@ -146,13 +146,23 @@ def oset_intersection(xs):
 def tags_to_oset(tags):
     """Parse a ``tags`` argument into an ordered set."""
     if tags is None:
-        return oset()
-    elif isinstance(tags, (str, int)):
+        obj = object.__new__(oset)
+        obj._d = {}
+        return obj
+    t = type(tags)
+    if t is oset:
+        obj = object.__new__(oset)
+        obj._d = tags._d.copy()
+        return obj
+    if t is str or t is int:
+        obj = object.__new__(oset)
+        obj._d = {tags: None}
+        return obj
+    if isinstance(tags, (str, int)):
         return oset((tags,))
-    elif isinstance(tags, oset):
+    if isinstance(tags, oset):
         return tags.copy()
-    else:
-        return oset(tags)
+    return oset(tags)
 
 
 def parse_layer_tags(layer_tags, *, create=False):
