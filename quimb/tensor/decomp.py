@@ -171,12 +171,15 @@ def array_split(
         renorm,
     )
 
+    if type(x) is np.ndarray:
+        if method == "svd" and not kwargs and x.ndim == 2:
+            return svd_truncated_numpy(x, info=info, **split_opts)
+    elif method in _DENSE_ONLY_METHODS and isinstance(x, spla.LinearOperator):
+        x = x.to_dense()
+
     if info is not None:
         # inject info dict for extra info returns (e.g. truncation error)
         kwargs["info"] = info
-
-    if method in _DENSE_ONLY_METHODS and isinstance(x, spla.LinearOperator):
-        x = x.to_dense()
 
     return _SPLIT_FNS[method](x, **split_opts, **kwargs)
 
@@ -373,6 +376,9 @@ def parse_method_absorb(
 
 
 # typed to distinguish e.g. between 1 / True
+_SPLIT_FN_PARAMS = {}
+
+
 @functools.lru_cache(maxsize=None, typed=True)
 def parse_split_opts(
     method="auto",
@@ -401,10 +407,13 @@ def parse_split_opts(
         cutoff = 0.0 if method == "svd:rand" else 1e-10
 
     # finally we check which options to inject based on method capabilities
-    signature = inspect.signature(_SPLIT_FNS[method])
+    params = _SPLIT_FN_PARAMS.get(method)
+    if params is None:
+        params = frozenset(inspect.signature(_SPLIT_FNS[method]).parameters)
+        _SPLIT_FN_PARAMS[method] = params
     opts = {}
 
-    if "absorb" in signature.parameters:
+    if "absorb" in params:
         opts["absorb"] = absorb
     else:
         if absorb is None:
@@ -414,18 +423,18 @@ def parse_split_opts(
                 f"`method='{method}'`."
             )
 
-    if "max_bond" in signature.parameters:
+    if "max_bond" in params:
         opts["max_bond"] = max_bond
 
-    if "cutoff" in signature.parameters:
+    if "cutoff" in params:
         opts["cutoff"] = cutoff
 
-        if "cutoff_mode" in signature.parameters:
+        if "cutoff_mode" in params:
             cutoff_mode = _CUTOFF_MODE_MAP[cutoff_mode]
             opts["cutoff_mode"] = cutoff_mode
 
             # renorm doubles up as the power used to renormalize
-            if "renorm" in signature.parameters:
+            if "renorm" in params:
                 if renorm is True:
                     # match renorm power to cutoff mode
                     renorm = _RENORM_LOOKUP.get(cutoff_mode, 2)
@@ -1117,8 +1126,11 @@ def svd_truncated_numpy(
     absorb = _ABSORB_MAP[absorb]
     cutoff_mode = _CUTOFF_MODE_MAP[cutoff_mode]
 
-    info = parse_info_extras(info, ("error",))
-    calc_error = "error" in info
+    if info is None:
+        calc_error = False
+    else:
+        info = parse_info_extras(info, ("error",))
+        calc_error = "error" in info
 
     try:
         U, s, VH, error = svd_truncated_numba(

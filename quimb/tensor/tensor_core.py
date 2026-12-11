@@ -72,6 +72,7 @@ from .contraction import (
     inds_to_symbols,
 )
 from .decomp import (
+    _qr_stabilized_numba,
     array_split,
     array_svals,
     compute_oblique_projectors,
@@ -145,13 +146,23 @@ def oset_intersection(xs):
 def tags_to_oset(tags):
     """Parse a ``tags`` argument into an ordered set."""
     if tags is None:
-        return oset()
-    elif isinstance(tags, (str, int)):
+        obj = object.__new__(oset)
+        obj._d = {}
+        return obj
+    t = type(tags)
+    if t is oset:
+        obj = object.__new__(oset)
+        obj._d = tags._d.copy()
+        return obj
+    if t is str or t is int:
+        obj = object.__new__(oset)
+        obj._d = {tags: None}
+        return obj
+    if isinstance(tags, (str, int)):
         return oset((tags,))
-    elif isinstance(tags, oset):
+    if isinstance(tags, oset):
         return tags.copy()
-    else:
-        return oset(tags)
+    return oset(tags)
 
 
 def parse_layer_tags(layer_tags, *, create=False):
@@ -408,6 +419,67 @@ def tensor_contract(
     -------
     scalar or Tensor
     """
+    # Fast path for contracting 2 dense numpy tensors (bypasses cotengra + autoray)
+    if (
+        len(tensors) == 2
+        and get is None
+        and not strip_exponent
+        and exponent is None
+        and not contract_opts
+        and (backend is None or backend == "numpy")
+    ):
+        t1, t2 = tensors
+        a1 = t1._data
+        a2 = t2._data
+        if type(a1) is np.ndarray and type(a2) is np.ndarray:
+            i1 = t1._inds
+            i2 = t2._inds
+            # Ensure no repeated indices within either tensor (trace / diagonal)
+            s1 = set(i1)
+            s2 = set(i2)
+            if len(s1) == len(i1) and len(s2) == len(i2):
+                shared = s1 & s2
+                if output_inds is None:
+                    ax1 = []
+                    ax2 = []
+                    rem1 = []
+                    i2_pos = {ix: j for j, ix in enumerate(i2)}
+                    for j, ix in enumerate(i1):
+                        if ix in shared:
+                            ax1.append(j)
+                            ax2.append(i2_pos[ix])
+                        else:
+                            rem1.append(ix)
+                    rem_inds = tuple(rem1) + tuple(ix for ix in i2 if ix not in shared)
+                    out = np.tensordot(a1, a2, axes=(ax1, ax2))
+                    if not rem_inds and not preserve_tensor:
+                        return maybe_realify_scalar(out)
+                    tags = oset() if drop_tags else (t1._tags | t2._tags)
+                    return Tensor(data=out, inds=rem_inds, tags=tags)
+                else:
+                    inds_out = tuple(output_inds)
+                    rem_set = (s1 ^ s2)
+                    if len(inds_out) == len(rem_set) and set(inds_out) == rem_set:
+                        ax1 = []
+                        ax2 = []
+                        rem1 = []
+                        i2_pos = {ix: j for j, ix in enumerate(i2)}
+                        for j, ix in enumerate(i1):
+                            if ix in shared:
+                                ax1.append(j)
+                                ax2.append(i2_pos[ix])
+                            else:
+                                rem1.append(ix)
+                        rem_inds = tuple(rem1) + tuple(ix for ix in i2 if ix not in shared)
+                        out = np.tensordot(a1, a2, axes=(ax1, ax2))
+                        if rem_inds != inds_out:
+                            pos_map = {ix: j for j, ix in enumerate(rem_inds)}
+                            out = out.transpose(tuple(pos_map[ix] for ix in inds_out))
+                        if not inds_out and not preserve_tensor:
+                            return maybe_realify_scalar(out)
+                        tags = oset() if drop_tags else (t1._tags | t2._tags)
+                        return Tensor(data=out, inds=inds_out, tags=tags)
+
     inds, shapes, arrays = zip(*((t.inds, t.shape, t.data) for t in tensors))
 
     if output_inds is None:
@@ -664,15 +736,26 @@ def tensor_split(
     """
     check_opt("get", get, _VALID_SPLIT_GET)
 
+    t_inds = T.inds
     if left_inds is None:
-        left_inds = oset(T.inds) - oset(right_inds)
-    else:
-        left_inds = tags_to_oset(left_inds)
+        r_set = (
+            {right_inds}
+            if isinstance(right_inds, (str, int))
+            else set(right_inds)
+        )
+        left_inds = tuple(i for i in t_inds if i not in r_set)
+    elif isinstance(left_inds, (str, int)):
+        left_inds = (left_inds,)
+    elif type(left_inds) is not tuple:
+        left_inds = tuple(dict.fromkeys(left_inds))
 
     if right_inds is None:
-        right_inds = oset(T.inds) - oset(left_inds)
-    else:
-        right_inds = tags_to_oset(right_inds)
+        l_set = set(left_inds)
+        right_inds = tuple(i for i in t_inds if i not in l_set)
+    elif isinstance(right_inds, (str, int)):
+        right_inds = (right_inds,)
+    elif type(right_inds) is not tuple:
+        right_inds = tuple(dict.fromkeys(right_inds))
 
     nleft = len(left_inds)
     nright = len(right_inds)
@@ -682,17 +765,42 @@ def tensor_split(
         right_dims = T.rdims
         array = T
     else:
-        TT = T.transpose(*left_inds, *right_inds)
-        left_dims = TT.shape[:nleft]
-        right_dims = TT.shape[nleft:]
+        target_inds = left_inds + right_inds
+        data = T._data
+        if t_inds != target_inds:
+            ind_pos = {ind: i for i, ind in enumerate(t_inds)}
+            if len(ind_pos) != len(target_inds) or any(
+                i not in ind_pos for i in target_inds
+            ):
+                raise ValueError(
+                    "'output_inds' must be permutation of the current"
+                    f" tensor indices, but {set(t_inds)} != {set(target_inds)}"
+                )
+            perm = tuple(ind_pos[i] for i in target_inds)
+            data = (
+                data.transpose(perm)
+                if type(data) is np.ndarray
+                else do("transpose", data, perm)
+            )
+        shape = data.shape
+        left_dims = shape[:nleft]
+        right_dims = shape[nleft:]
 
         if (nleft, nright) != (1, 1):
-            # need to fuse into matrix
-            array = do(
-                "fuse", TT.data, range(nleft), range(nleft, nleft + nright)
-            )
+            if type(data) is np.ndarray:
+                dl = 1
+                for d in left_dims:
+                    dl *= d
+                dr = 1
+                for d in right_dims:
+                    dr *= d
+                array = data.reshape((dl, dr))
+            else:
+                array = do(
+                    "fuse", data, range(nleft), range(nleft, nleft + nright)
+                )
         else:
-            array = TT.data
+            array = data
 
     if get == "values":
         s = array_svals(array, method=method, **kwargs)
@@ -715,12 +823,16 @@ def tensor_split(
     # note `s` itself will be None unless `absorb=None` is specified
 
     if nleft != 1 and left is not None:
-        # unfuse dangling left indices
-        left = unfuse(left, axis=0, axis_dims=left_dims)
+        if type(left) is np.ndarray:
+            left = left.reshape((*left_dims, left.shape[1]))
+        else:
+            left = unfuse(left, axis=0, axis_dims=left_dims)
 
     if nright != 1 and right is not None:
-        # unfuse dangling right indices
-        right = unfuse(right, axis=1, axis_dims=right_dims)
+        if type(right) is np.ndarray:
+            right = right.reshape((right.shape[0], *right_dims))
+        else:
+            right = unfuse(right, axis=1, axis_dims=right_dims)
 
     if get == "arrays":
         if absorb is None:
@@ -745,11 +857,12 @@ def tensor_split(
     # check if we have created left and/or right isometric tensors
     left_isom, right_isom = parse_split_left_right_isom(method, absorb)
 
+    t_tags = T._tags
     if left is not None:
         Tl = Tensor(
             data=left,
             inds=(*left_inds, bond_ind_l),
-            tags=T.tags | tags_to_oset(ltags),
+            tags=t_tags if ltags is None else (t_tags | tags_to_oset(ltags)),
             left_inds=left_inds if left_isom else None,
         )
     else:
@@ -759,7 +872,7 @@ def tensor_split(
         Tr = Tensor(
             data=right,
             inds=(bond_ind_r, *right_inds),
-            tags=T.tags | tags_to_oset(rtags),
+            tags=t_tags if rtags is None else (t_tags | tags_to_oset(rtags)),
             left_inds=right_inds if right_isom else None,
         )
     else:
@@ -908,6 +1021,65 @@ def tensor_canonize_bond(
         tn = ta | tb
         outer, _ = tn.gauge_simple_insert(gauges, smudge=gauge_smudge)
         gauges.pop(bond_ind, None)
+
+    # Fast path for dense numpy bond canonization (no swap_inds, no gauges,
+    # standard QR absorb='right' with cutoff=0.0): avoids allocating 3 intermediate
+    # Tensor objects, cotengra contraction, and transpose_like_.
+    if (
+        swap_inds is None
+        and gauges is None
+        and type(ta._data) is np.ndarray
+        and type(tb._data) is np.ndarray
+        and split_opts.get("absorb") == "right"
+        and split_opts.get("cutoff", 0.0) == 0.0
+        and split_opts.get("method", "qr") == "qr"
+        and len(split_opts) <= 3
+        and set(split_opts).issubset({"absorb", "cutoff", "method"})
+    ):
+        ta_data = ta._data
+        tb_data = tb._data
+        ta_inds = ta._inds
+        tb_inds = tb._inds
+        pos_a = ta_inds.index(bond_ind)
+        pos_b = tb_inds.index(bond_ind)
+        ndim_a = ta_data.ndim
+        ndim_b = tb_data.ndim
+
+        if pos_a != ndim_a - 1:
+            perm_a = tuple(i for i in range(ndim_a) if i != pos_a) + (pos_a,)
+            ta_moved = ta_data.transpose(perm_a)
+        else:
+            ta_moved = ta_data
+        shape_a = ta_moved.shape
+        d_b = shape_a[-1]
+        mat = ta_moved.reshape(-1, d_b)
+        if mat.dtype.kind in ("f", "c"):
+            Q, _, R = _qr_stabilized_numba(np.ascontiguousarray(mat))
+        else:
+            Q, _, R = array_split(mat, method="qr", cutoff=0.0, absorb="right")
+        new_d = Q.shape[1]
+        Q = Q.reshape(shape_a[:-1] + (new_d,))
+        if pos_a != ndim_a - 1:
+            inv_perm_a = tuple(range(pos_a)) + (ndim_a - 1,) + tuple(range(pos_a, ndim_a - 1))
+            Q = Q.transpose(inv_perm_a)
+
+        shape_b = tb_data.shape
+        if pos_b == 0:
+            tb_new_data = (R @ tb_data.reshape(d_b, -1)).reshape((new_d,) + shape_b[1:])
+        elif pos_b == ndim_b - 1:
+            tb_new_data = (tb_data.reshape(-1, d_b) @ R.T).reshape(shape_b[:-1] + (new_d,))
+        else:
+            perm_b = (pos_b,) + tuple(i for i in range(ndim_b) if i != pos_b)
+            tb_m = tb_data.transpose(perm_b)
+            tb_new_data = (R @ tb_m.reshape(d_b, -1)).reshape((new_d,) + tb_m.shape[1:])
+            inv_perm_b = tuple(range(1, pos_b + 1)) + (0,) + tuple(range(pos_b + 1, ndim_b))
+            tb_new_data = tb_new_data.transpose(inv_perm_b)
+
+        ta._data = Q
+        ta._left_inds = lix
+        tb._data = tb_new_data
+        tb._left_inds = None
+        return
 
     tmp_bnd = rand_uuid()
 
@@ -1862,15 +2034,16 @@ def group_inds(
     """
     left_inds, shared_inds, right_inds = [], [], []
 
-    if isinstance(t1, TensorNetwork):
-        inds1 = t1._outer_inds
-    else:
-        inds1 = t1.inds
-
-    if isinstance(t2, TensorNetwork):
-        inds2 = t2._outer_inds
-    else:
-        inds2 = t2.inds
+    inds1 = (
+        t1._inds
+        if type(t1) is Tensor
+        else (t1._outer_inds if isinstance(t1, TensorNetwork) else t1.inds)
+    )
+    inds2 = (
+        t2._inds
+        if type(t2) is Tensor
+        else (t2._outer_inds if isinstance(t2, TensorNetwork) else t2.inds)
+    )
 
     for ix in inds1:
         if ix in inds2:
@@ -2134,19 +2307,20 @@ class Tensor:
         self._set_tags(tags)
         self._set_left_inds(left_inds)
 
-        if do("ndim", self._data) != len(self._inds):
+        ndim = self._data.ndim if type(self._data) is np.ndarray else do("ndim", self._data)
+        if ndim != len(self._inds):
             raise ValueError(
                 f"Wrong number of inds, {self.inds}, supplied for array"
                 f" of shape {self._data.shape}."
             )
-        if self.left_inds and any(i not in self.inds for i in self.left_inds):
+        if self._left_inds and any(i not in self._inds for i in self._left_inds):
             raise ValueError(
-                f"The 'left' indices {self.left_inds} are not "
-                f"found in {self.inds}."
+                f"The 'left' indices {self._left_inds} are not "
+                f"found in {self._inds}."
             )
 
     def _set_data(self, data):
-        self._data = asarray(data)
+        self._data = data if type(data) is np.ndarray else asarray(data)
 
     def _set_inds(self, inds):
         self._inds = tuple(inds)
@@ -2317,14 +2491,19 @@ class Tensor:
             self._left_inds = None
 
         if "inds" in kwargs:
-            inds = tuple(kwargs.pop("inds"))
+            inds = kwargs.pop("inds")
+            if type(inds) is not tuple:
+                inds = tuple(inds)
             # if this tensor has owners, update their ``ind_map``, but only if
             #     the indices are actually being changed not just permuted
-            old_inds = oset(self.inds)
-            new_inds = oset(inds)
-            if (old_inds != new_inds) and self.check_owners():
-                for ref, tid in self._owners.values():
-                    ref()._modify_tensor_inds(old_inds, new_inds, tid)
+            if self._owners and inds != self._inds:
+                old_set = set(self._inds)
+                new_set = set(inds)
+                if (old_set != new_set) and self.check_owners():
+                    old_inds = oset(self._inds)
+                    new_inds = oset(inds)
+                    for ref, tid in self._owners.values():
+                        ref()._modify_tensor_inds(old_inds, new_inds, tid)
 
             self._inds = inds
             self._left_inds = None
@@ -2332,9 +2511,9 @@ class Tensor:
         if "tags" in kwargs:
             tags = tags_to_oset(kwargs.pop("tags"))
             # if this tensor has owners, update their ``tag_map``.
-            if self.check_owners():
+            if self._owners and self.check_owners():
                 for ref, tid in self._owners.values():
-                    ref()._modify_tensor_tags(self.tags, tags, tid)
+                    ref()._modify_tensor_tags(self._tags, tags, tid)
 
             self._tags = tags
 
@@ -2344,13 +2523,14 @@ class Tensor:
         if kwargs:
             raise ValueError(f"Option(s) {kwargs} not valid.")
 
-        if len(self.inds) != do("ndim", self.data):
+        ndim = self._data.ndim if type(self._data) is np.ndarray else do("ndim", self._data)
+        if len(self._inds) != ndim:
             raise ValueError(
                 "Mismatch between number of data dimensions and "
                 "number of indices supplied."
             )
 
-        if self.left_inds and any(i not in self.inds for i in self.left_inds):
+        if self._left_inds and any(i not in self._inds for i in self._left_inds):
             raise ValueError(
                 f"The 'left' indices {self.left_inds} are "
                 f"not found in {self.inds}."
@@ -2975,9 +3155,16 @@ class Tensor:
                 f" tensor indices, but {set(t.inds)} != {set(output_inds)}"
             )
 
-        current_ind_map = {ind: i for i, ind in enumerate(t.inds)}
+        current_ind_map = {ind: i for i, ind in enumerate(t._inds)}
         perm = tuple(current_ind_map[i] for i in output_inds)
-        t.modify(apply=lambda x: do("transpose", x, perm), inds=output_inds)
+        data = t._data
+        t._data = (
+            data.transpose(perm)
+            if type(data) is np.ndarray
+            else do("transpose", data, perm)
+        )
+        t._inds = output_inds
+        t._left_inds = None
         return t
 
     transpose_ = functools.partialmethod(transpose, inplace=True)
@@ -3006,7 +3193,9 @@ class Tensor:
         transpose
         """
         t = self if inplace else self.copy()
-        diff_ix = set(t.inds) - set(other.inds)
+        if t._inds == other._inds:
+            return t
+        diff_ix = set(t._inds) - set(other._inds)
 
         if len(diff_ix) > 1:
             raise ValueError(
@@ -5637,6 +5826,11 @@ class TensorNetwork:
         -------
         set[str]
         """
+        if type(tags) is str and (which == "all" or which == "any"):
+            tids = self.tag_map.get(tags)
+            if tids is not None:
+                return tids.copy()
+            return oset()
         if tags in (None, ..., all):
             return tuple(self.tensor_map)
         else:
@@ -5646,6 +5840,11 @@ class TensorNetwork:
 
     def _get_tids_from_inds(self, inds, which="all"):
         """Like ``_get_tids_from_tags`` but specify inds instead."""
+        if type(inds) is str and (which == "all" or which == "any"):
+            tids = self.ind_map.get(inds)
+            if tids is not None:
+                return tids.copy()
+            return oset()
         inds = tags_to_oset(inds)
         return self._get_tids_from(self.ind_map, inds, which)
 
@@ -6075,6 +6274,15 @@ class TensorNetwork:
         -------
         Tensor or sequence of Tensors
         """
+        if type(tags) is str:
+            tids = self.tag_map.get(tags)
+            if not tids:
+                raise KeyError(f"Couldn't find any tensors matching {tags}.")
+            tmap = self.tensor_map
+            if len(tids) == 1:
+                return tmap[next(iter(tids))]
+            return tuple(tmap[n] for n in tids)
+
         if isinstance(tags, slice):
             return self.select_any(self.maybe_convert_coo(tags))
 
@@ -12859,10 +13067,16 @@ class TNLinearOperator(spla.LinearOperator):
         super().__init__(dtype=self._tensors[0].dtype, shape=(ld, rd))
 
     def _matvec(self, vec):
-        in_data = do("reshape", vec, self.rdims)
+        in_data = (
+            vec.reshape(self.rdims)
+            if type(vec) is np.ndarray
+            else do("reshape", vec, self.rdims)
+        )
 
         if self.is_conj:
-            in_data = conj(in_data)
+            in_data = (
+                in_data.conj() if type(in_data) is np.ndarray else conj(in_data)
+            )
 
         # cache the contractor
         if "matvec" not in self._contractors:
@@ -12886,10 +13100,16 @@ class TNLinearOperator(spla.LinearOperator):
 
     def _matmat(self, mat):
         d = mat.shape[-1]
-        in_data = do("reshape", mat, (*self.rdims, d))
+        in_data = (
+            mat.reshape((*self.rdims, d))
+            if type(mat) is np.ndarray
+            else do("reshape", mat, (*self.rdims, d))
+        )
 
         if self.is_conj:
-            in_data = conj(in_data)
+            in_data = (
+                in_data.conj() if type(in_data) is np.ndarray else conj(in_data)
+            )
 
         # for matmat need different contraction scheme for different d sizes
         key = f"matmat_{d}"

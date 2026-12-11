@@ -393,7 +393,7 @@ class oset:
     __slots__ = ("_d",)
 
     def __init__(self, it=()):
-        self._d = dict.fromkeys(it)
+        self._d = dict.fromkeys(it) if it else {}
 
     @classmethod
     def _from_dict(cls, d):
@@ -404,10 +404,14 @@ class oset:
     @classmethod
     def from_dict(cls, d):
         """Public method makes sure to copy incoming dictionary."""
-        return oset._from_dict(d.copy())
+        obj = object.__new__(oset)
+        obj._d = d.copy()
+        return obj
 
     def copy(self):
-        return oset.from_dict(self._d)
+        obj = object.__new__(oset)
+        obj._d = self._d.copy()
+        return obj
 
     def __deepcopy__(self, memo):
         # always use hashable entries so just take normal copy
