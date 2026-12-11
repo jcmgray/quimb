@@ -1,3 +1,4 @@
+import numpy as np
 """Functionality relating to *gating* tensor networks, i.e. applying a 'gate' -
 typically a local operator described by a raw array - to one or more indices in
 the network, maintaining the outer index structure by appropriate reindexing.
@@ -130,10 +131,48 @@ def _tensor_network_gate_inds_eager_split(
         #      ╱   ╱          ╱   ╱
         #
 
-        # contract with new gate tensor
-        tlGr = tensor_contract(
-            tl.reindex(reindex_map), tr.reindex(reindex_map), TG
-        )
+        # fast path for dense numpy 2-site gate contraction (bypasses reindex + cotengra)
+        tl_data = tl._data
+        tr_data = tr._data
+        tg_data = TG._data
+        tg_inds = TG._inds
+        if (
+            type(tl_data) is np.ndarray
+            and type(tr_data) is np.ndarray
+            and type(tg_data) is np.ndarray
+            and len(tg_inds) == 4
+            and ixl in reindex_map
+            and ixr in reindex_map
+        ):
+            nl = reindex_map[ixl]
+            nr = reindex_map[ixr]
+            tl_inds = tl._inds
+            tr_inds = tr._inds
+            pos_bl = tl_inds.index(bix)
+            pos_br = tr_inds.index(bix)
+            ab = np.tensordot(tl_data, tr_data, axes=((pos_bl,), (pos_br,)))
+            ab_inds = (
+                tl_inds[:pos_bl]
+                + tl_inds[pos_bl + 1 :]
+                + tr_inds[:pos_br]
+                + tr_inds[pos_br + 1 :]
+            )
+            pos_l = ab_inds.index(ixl)
+            pos_r = ab_inds.index(ixr)
+            pos_gl = tg_inds.index(nl)
+            pos_gr = tg_inds.index(nr)
+            data = np.tensordot(ab, tg_data, axes=((pos_l, pos_r), (pos_gl, pos_gr)))
+            out_inds = tuple(
+                ix for i, ix in enumerate(ab_inds) if i != pos_l and i != pos_r
+            ) + tuple(
+                ix for i, ix in enumerate(tg_inds) if i != pos_gl and i != pos_gr
+            )
+            tlGr = Tensor(data=data, inds=out_inds)
+        else:
+            # contract with new gate tensor
+            tlGr = tensor_contract(
+                tl.reindex(reindex_map), tr.reindex(reindex_map), TG
+            )
 
         # decompose back into two tensors
         tln, *maybe_svals, trn = tlGr.split(
@@ -215,9 +254,10 @@ def _tensor_network_gate_inds_eager_split(
 
     # update original tensors
     tl.modify(data=tln.transpose_like_(tl).data)
-    tl.add_tag(TG.tags)
     tr.modify(data=trn.transpose_like_(tr).data)
-    tr.add_tag(TG.tags)
+    if TG._tags:
+        tl.add_tag(TG._tags)
+        tr.add_tag(TG._tags)
 
 
 def _tensor_network_gate_inds_lazy_split(
