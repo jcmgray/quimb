@@ -87,8 +87,8 @@ class Test3DManualContract:
         f = -qu.log(Z) / (L**3 * beta)
         assert f == pytest.approx(fex, rel=1e-3)
 
-    @pytest.mark.parametrize("mode", ["local-early", "projector", "l2bp3d"])
-    def test_contract_boundary_via_2d_no_stale_tags(self, mode):
+    @pytest.mark.parametrize("method", ["local-early", "projector", "l2bp3d"])
+    def test_contract_boundary_via_2d_no_stale_tags(self, method):
         L = 4
         beta = 0.3
         tn = qtn.TN3D_classical_ising_partition_function(L, L, L, beta=beta)
@@ -97,9 +97,24 @@ class Test3DManualContract:
         # retain a virtual view to detect leaked tags
         view = tn.select(tn.x_tag(0))
 
-        tn.contract_boundary_(max_bond=8, mode=mode)
+        tn.contract_boundary_(max_bond=8, method=method)
         assert tn.contract(all) == pytest.approx(Zex, rel=1e-1)
         assert not any(tag.startswith(("__ST", "__R")) for tag in view.tag_map)
+
+    @pytest.mark.parametrize(
+        "fn,method",
+        [
+            ("contract_boundary", "local-early"),
+            ("contract_peps_sweep", "projector"),
+            ("contract_ctmrg", "projector"),
+        ],
+    )
+    def test_mode_deprecated(self, fn, method):
+        tn = qtn.TN3D_classical_ising_partition_function(3, 3, 3, beta=0.3)
+        expected = getattr(tn, fn)(max_bond=4, method=method)
+        with pytest.warns(FutureWarning, match="method"):
+            Z = getattr(tn, fn)(max_bond=4, mode=method)
+        assert Z == pytest.approx(expected)
 
     def test_contract_peps_sweep_strip_exponent(self):
         tn = qtn.TN3D_classical_ising_partition_function(3, 3, 3, beta=0.3)

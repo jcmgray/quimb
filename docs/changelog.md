@@ -9,6 +9,10 @@ Release notes for `quimb`.
 - [`tensor_network_1d_compress`](#tensor_network_1d_compress): with a float ``equalize_norms``, the methods that leave a canonical form now rescale only the orthogonality center, so the output stays canonical. [`gate_with_submpo`](#MatrixProductState.gate_with_submpo), [`gate_nonlocal`](#MatrixProductState.gate_nonlocal) and [`CircuitMPSLazy`](#CircuitMPSLazy) then keep tracking the center exactly.
 - [`CircuitMPS.sample`](#CircuitMPS.sample) and [`CircuitPermMPS.sample`](#CircuitPermMPS.sample) now reuse the known orthogonality center, rather than finding it again on each call.
 
+### Deprecations (1.16.1)
+
+- 3D [`contract_boundary`](#TensorNetwork3D.contract_boundary), [`contract_boundary_from`](#TensorNetwork3D.contract_boundary_from), [`contract_peps_sweep`](#TensorNetwork3D.contract_peps_sweep) and [`contract_ctmrg`](#TensorNetwork3D.contract_ctmrg): rename ``mode`` to ``method``, matching 2D, with ``FutureWarning`` for the old name.
+
 ### Bug fixes (1.16.1)
 
 - [`CircuitBase.from_openqasm2_str`](#CircuitBase.from_openqasm2_str) now substitutes custom gate parameters and qubits by whole name, so overlapping names no longer give wrong values or errors. Expression arguments to custom gates also keep their precedence in both OpenQASM parsers ({issue}`437`).

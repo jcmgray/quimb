@@ -21,6 +21,7 @@ from ..tensor_core import (
     parse_site_tag_groups,
     tags_to_oset,
 )
+from ..tn2d.core import parse_boundary_method
 from ..tnag.core import (
     LatticeBondMap,
     TensorNetworkGen,
@@ -1202,7 +1203,7 @@ class TensorNetwork3D(TensorNetworkGen):
         compress_opts=None,
         canonize_opts=None,
     ):
-        """Core function for the 'peps' mode boundary contraction, which
+        """Core function for the 'peps' method boundary contraction, which
         eagerly contracts two layers of tensors, then compresses all the bonds,
         possibly interleaving canonization between e.g. each direction of
         compression sweep.
@@ -1428,7 +1429,7 @@ class TensorNetwork3D(TensorNetworkGen):
         max_bond=None,
         *,
         cutoff=1e-10,
-        mode="peps",
+        method=None,
         equalize_norms=False,
         compress_opts=None,
         inplace=False,
@@ -1446,8 +1447,9 @@ class TensorNetwork3D(TensorNetworkGen):
             The maximum bond dimension after compression.
         cutoff : float, optional
             The singular-value cutoff.
-        mode : str, optional
-            The boundary-compression method.
+        method : str, optional
+            The boundary compression method, see :meth:`contract_boundary`.
+            Defaults to ``"peps"``. ``mode`` is a deprecated alias.
         equalize_norms : bool or float, optional
             Whether to equalize tensor norms during contraction.
         compress_opts : dict, optional
@@ -1461,6 +1463,9 @@ class TensorNetwork3D(TensorNetworkGen):
             layers together. Booleans and integers are not accepted.
         """
         parse_layer_tags(contract_boundary_opts.get("layer_tags"))
+        method = parse_boundary_method(
+            method, contract_boundary_opts, default="peps"
+        )
         tn = self if inplace else self.copy()
 
         # universal options
@@ -1473,17 +1478,17 @@ class TensorNetwork3D(TensorNetworkGen):
         contract_boundary_opts["equalize_norms"] = equalize_norms
         contract_boundary_opts["compress_opts"] = compress_opts
 
-        if mode == "peps":
+        if method == "peps":
             return tn._contract_boundary_core(**contract_boundary_opts)
 
-        if mode == "l2bp3d":
+        if method == "l2bp3d":
             return tn._contract_boundary_l2bp(**contract_boundary_opts)
 
-        if mode == "projector3d":
+        if method == "projector3d":
             return tn._contract_boundary_projector(**contract_boundary_opts)
 
         return tn._contract_boundary_core_via_2d(
-            method=mode, **contract_boundary_opts
+            method=method, **contract_boundary_opts
         )
 
     contract_boundary_from_ = functools.partialmethod(
@@ -1697,7 +1702,7 @@ class TensorNetwork3D(TensorNetworkGen):
         max_bond=None,
         *,
         cutoff=1e-10,
-        mode="peps",
+        method=None,
         canonize=True,
         compress_opts=None,
         sequence=None,
@@ -1729,24 +1734,27 @@ class TensorNetwork3D(TensorNetworkGen):
             compression. A finite value is recommended for networks with loops.
         cutoff : float, optional
             The cutoff to use when compressing the bonds.
-        mode : {"peps", "projector3d", "l2bp3d", "projector", "l2bp",
-                "local-early", "local-late", "su", ...}, optional
-            The mode to use for the contraction:
+        method : {"peps", "projector3d", "l2bp3d", "projector", "l2bp",
+                  "local-early", "local-late", "su", ...}, optional
+            The method to use for the contraction, by default ``"peps"``.
+            ``mode`` is a deprecated alias.
 
             - "peps" : eagerly contract two layers of tensors, then compress
-              all bonds, possibly interleaving canonization between. This is a
-              mode specific to 3D.
+              all bonds, possibly interleaving canonization between. This
+              method is specific to 3D.
             - "projector3d" : use CTMRG/HOTRG boundary projectors inserted
-              between layers to compress lazily. This mode is specific to 3D.
+              between layers to compress lazily. This method is specific to
+              3D.
             - "l2bp3d" : use lazy 2-norm belief propagation compression to
-              insert projectors between layers. This mode is specific to 3D.
+              insert projectors between layers. This method is specific to
+              3D.
             - "projector", "l2bp", "local-early", "local-late", "su" :
-              use any 'arbitrary' geometry compression mode (see
+              use any 'arbitrary' geometry compression method (see
               `quimb.tensor.tnag.compress`) to compress the boundary.
 
         canonize : bool, optional
             Whether to perform canonization/gauging while compressing. What
-            this means depends on the mode.
+            this means depends on the method.
         compress_opts : dict, optional
             Low-level options to pass to the individual compression routine.
         sequence : tuple[str, ...], optional
@@ -1797,18 +1805,21 @@ class TensorNetwork3D(TensorNetworkGen):
             layers together. Booleans and integers are not accepted.
         """
         parse_layer_tags(contract_boundary_opts.get("layer_tags"))
+        method = parse_boundary_method(
+            method, contract_boundary_opts, default="peps"
+        )
         contract_boundary_opts["max_bond"] = max_bond
         contract_boundary_opts["cutoff"] = cutoff
-        contract_boundary_opts["mode"] = mode
+        contract_boundary_opts["method"] = method
         contract_boundary_opts["canonize"] = canonize
         contract_boundary_opts["compress_opts"] = compress_opts
 
-        if (mode == "peps") and (
+        if (method == "peps") and (
             self.is_cyclic_x() or self.is_cyclic_y() or self.is_cyclic_z()
         ):
             raise NotImplementedError(
                 "Cannot yet use _contract_boundary_core "
-                '(i.e. `mode="peps"`) on cyclic networks.'
+                '(i.e. `method="peps"`) on cyclic networks.'
             )
 
         return self._contract_interleaved_boundary_sequence(
@@ -1841,7 +1852,7 @@ class TensorNetwork3D(TensorNetworkGen):
         max_bond,
         cutoff=0.0,
         from_which=None,
-        mode="peps",
+        method=None,
         canonize=True,
         canonize_interleave=True,
         peps_opts=None,
@@ -1868,14 +1879,15 @@ class TensorNetwork3D(TensorNetworkGen):
         from_which : {'xmin', 'xmax', 'ymin', 'ymax', 'zmin', 'zmax'}, optional
             Which direction to contract the PEPS from. By default the
             direction which requires the smallest area PEPS is chosen.
-        mode : {"peps", "projector", ...}, optional
-            The boundary contraction method to use. See ``contract_boundary``.
+        method : {"peps", "projector", ...}, optional
+            The boundary contraction method to use, by default ``"peps"``.
+            See :meth:`contract_boundary`. ``mode`` is a deprecated alias.
         canonize : bool, optional
             Whether to perform canonization/gauging during the PEPS and MPS
             compression steps. By default applies to both. What this means
-            depends on the mode.
+            depends on the method.
         canonize_interleave : bool, optional
-            If ``mode=='peps'``, whether to interleave canonization and
+            If ``method=='peps'``, whether to interleave canonization and
             compression sweeps, or do all canonization then all compression.
         peps_opts : dict, optional
             Additional options to pass to the PEPS compression steps.
@@ -1900,6 +1912,7 @@ class TensorNetwork3D(TensorNetworkGen):
         """
         from quimb.tensor.tn2d.core import TensorNetwork2D
 
+        method = parse_boundary_method(method, kwargs, default="peps")
         tn = self if inplace else self.copy()
 
         if equalize_norms == "auto":
@@ -1943,7 +1956,7 @@ class TensorNetwork3D(TensorNetworkGen):
                 ("xmin", "xmax", "ymin", "ymax", "zmin", "zmax"),
             )
 
-        if mode == "peps":
+        if method == "peps":
             # this specifies that we canonize <- and compress -> in one
             # direction then move on to the second direction (^ v), rather than
             # doing both in a single step
@@ -1954,7 +1967,7 @@ class TensorNetwork3D(TensorNetworkGen):
             peps_opts["canonize_opts"].setdefault("absorb", "right")
 
         tn.contract_boundary_(
-            mode=mode,
+            method=method,
             sequence=[from_which],
             max_separation=0,
             final_contract=False,
@@ -2028,7 +2041,7 @@ class TensorNetwork3D(TensorNetworkGen):
         canonize=False,
         canonize_opts=None,
         lazy=False,
-        mode="projector",
+        method=None,
         sequence=None,
         xmin=None,
         xmax=None,
@@ -2072,9 +2085,9 @@ class TensorNetwork3D(TensorNetworkGen):
         lazy : bool, optional
             Whether to contract the coarse graining projectors or leave them
             in the tensor network lazily. Default is to contract them.
-        mode : str, optional
+        method : str, optional
             The method to perform the boundary contraction. Defaults to
-            ``'projector'``.
+            ``'projector'``. ``mode`` is a deprecated alias.
         sequence : sequence of str, optional
             The boundaries from which to contract inward. The default contains
             all directions.
@@ -2156,7 +2169,10 @@ class TensorNetwork3D(TensorNetworkGen):
 
         contract_boundary_opts["max_bond"] = max_bond
         contract_boundary_opts["cutoff"] = cutoff
-        contract_boundary_opts["mode"] = mode
+        method = parse_boundary_method(
+            method, contract_boundary_opts, default="projector"
+        )
+        contract_boundary_opts["method"] = method
         contract_boundary_opts["contract_opts"] = contract_opts
         contract_boundary_opts["reduce_opts"] = reduce_opts
         contract_boundary_opts["compress_opts"] = compress_opts

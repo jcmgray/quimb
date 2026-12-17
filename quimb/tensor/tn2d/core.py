@@ -1804,7 +1804,7 @@ class TensorNetwork2D(TensorNetworkGen):
         see :meth:`contract_boundary`.
         """
         layer_tags = parse_layer_tags(layer_tags)
-        method = _parse_boundary_method(method, contract_boundary_opts)
+        method = parse_boundary_method(method, contract_boundary_opts)
 
         tn = self if inplace else self.copy()
 
@@ -1939,7 +1939,7 @@ class TensorNetwork2D(TensorNetworkGen):
         contract_boundary_from_xmax, contract_boundary_from_ymin,
         contract_boundary_from_ymax
         """
-        method = _parse_boundary_method(method, contract_boundary_opts)
+        method = parse_boundary_method(method, contract_boundary_opts)
         return self.contract_boundary_from(
             xrange=xrange,
             yrange=yrange,
@@ -2055,7 +2055,7 @@ class TensorNetwork2D(TensorNetworkGen):
         contract_boundary_from_xmin, contract_boundary_from_ymin,
         contract_boundary_from_ymax
         """
-        method = _parse_boundary_method(method, contract_boundary_opts)
+        method = parse_boundary_method(method, contract_boundary_opts)
         return self.contract_boundary_from(
             xrange=xrange,
             yrange=yrange,
@@ -2188,7 +2188,7 @@ class TensorNetwork2D(TensorNetworkGen):
         contract_boundary_from_xmin, contract_boundary_from_xmax,
         contract_boundary_from_ymax
         """
-        method = _parse_boundary_method(method, contract_boundary_opts)
+        method = parse_boundary_method(method, contract_boundary_opts)
         return self.contract_boundary_from(
             xrange=xrange,
             yrange=yrange,
@@ -2320,7 +2320,7 @@ class TensorNetwork2D(TensorNetworkGen):
         contract_boundary_from_xmin, contract_boundary_from_xmax,
         contract_boundary_from_ymin
         """
-        method = _parse_boundary_method(method, contract_boundary_opts)
+        method = parse_boundary_method(method, contract_boundary_opts)
         return self.contract_boundary_from(
             xrange=xrange,
             yrange=yrange,
@@ -2643,7 +2643,7 @@ class TensorNetwork2D(TensorNetworkGen):
             and canonization options.
         """
         layer_tags = parse_layer_tags(layer_tags)
-        method = _parse_boundary_method(method, contract_boundary_opts)
+        method = parse_boundary_method(method, contract_boundary_opts)
         contract_boundary_opts["max_bond"] = max_bond
         contract_boundary_opts["method"] = method
         contract_boundary_opts["cutoff"] = cutoff
@@ -2978,7 +2978,7 @@ class TensorNetwork2D(TensorNetworkGen):
             ``(from_which, row_or_col_index)``.
         """
         layer_tags = parse_layer_tags(layer_tags)
-        method = _parse_boundary_method(method, contract_boundary_opts)
+        method = parse_boundary_method(method, contract_boundary_opts)
         tn = self.copy()
 
         r2d = Rotator2D(tn, xrange, yrange, from_which)
@@ -3152,7 +3152,7 @@ class TensorNetwork2D(TensorNetworkGen):
             ``x_envs['xmin', i]`` and ``x_envs['xmax', i]``.
         """
         layer_tags = parse_layer_tags(layer_tags)
-        method = _parse_boundary_method(method, contract_boundary_opts)
+        method = parse_boundary_method(method, contract_boundary_opts)
         contract_boundary_opts["max_bond"] = max_bond
         contract_boundary_opts["cutoff"] = cutoff
         contract_boundary_opts["canonize"] = canonize
@@ -3259,7 +3259,7 @@ class TensorNetwork2D(TensorNetworkGen):
             in ``y_envs['ymin', j]`` and ``y_envs['ymax', j]``.
         """
         layer_tags = parse_layer_tags(layer_tags)
-        method = _parse_boundary_method(method, contract_boundary_opts)
+        method = parse_boundary_method(method, contract_boundary_opts)
         contract_boundary_opts["max_bond"] = max_bond
         contract_boundary_opts["cutoff"] = cutoff
         contract_boundary_opts["canonize"] = canonize
@@ -3625,7 +3625,7 @@ class TensorNetwork2D(TensorNetworkGen):
             of the plaquette being the second pair.
         """
         layer_tags = parse_layer_tags(layer_tags)
-        method = _parse_boundary_method(method, compute_environment_opts)
+        method = parse_boundary_method(method, compute_environment_opts)
         first_contract = _choose_plaquette_first_contract(
             self, x_bsz, y_bsz, first_contract
         )
@@ -4285,7 +4285,7 @@ class TensorNetwork2D(TensorNetworkGen):
 
         contract_boundary_opts["max_bond"] = max_bond
         contract_boundary_opts["cutoff"] = cutoff
-        method = _parse_boundary_method(
+        method = parse_boundary_method(
             method, contract_boundary_opts, default="projector"
         )
         contract_boundary_opts["method"] = method
@@ -4331,7 +4331,7 @@ class TensorNetwork2D(TensorNetworkGen):
     contract_ctmrg_ = functools.partialmethod(contract_ctmrg, inplace=True)
 
 
-def _parse_boundary_method(method, opts, default="mps"):
+def parse_boundary_method(method, opts, default="mps"):
     """Read the boundary contraction method, including the deprecated ``mode``
     option in ``opts``.
     """
@@ -4883,7 +4883,7 @@ class TensorNetwork2DVector(TensorNetwork2D, TensorNetworkGenVector):
         scalar
         """
         layer_tags = parse_layer_tags(layer_tags, create=True)
-        method = _parse_boundary_method(method, contract_opts)
+        method = parse_boundary_method(method, contract_opts)
         norm = self.make_norm(layer_tags=layer_tags)
         return norm.contract_boundary(
             max_bond=max_bond,
@@ -4980,7 +4980,7 @@ class TensorNetwork2DVector(TensorNetwork2D, TensorNetworkGenVector):
             order of ``where``.
         """
         layer_tags = parse_layer_tags(layer_tags, create=True)
-        method = _parse_boundary_method(method, plaquette_env_options)
+        method = parse_boundary_method(method, plaquette_env_options)
         if cutoff is None:
             cutoff = 1e-10
         norm, ket, bra = self.make_norm(layer_tags=layer_tags, return_all=True)
@@ -5418,7 +5418,7 @@ class TensorNetwork2DVector(TensorNetwork2D, TensorNetworkGenVector):
                 f"`max_distance` must be non-negative, got {max_distance}."
             )
         keep = (tuple(keep),) if is_lone_coo(keep) else tuple(map(tuple, keep))
-        method = _parse_boundary_method(method, contract_boundary_opts)
+        method = parse_boundary_method(method, contract_boundary_opts)
         if cutoff is None:
             cutoff = 1e-10
 
@@ -6105,7 +6105,7 @@ class TensorNetwork2DVector(TensorNetwork2D, TensorNetworkGenVector):
             by default, two layer contraction will be used.
         """
         layer_tags = parse_layer_tags(layer_tags, create=True)
-        method = _parse_boundary_method(method, contract_boundary_opts)
+        method = parse_boundary_method(method, contract_boundary_opts)
         contract_boundary_opts["max_bond"] = max_bond
         contract_boundary_opts["cutoff"] = cutoff
         contract_boundary_opts["canonize"] = canonize
