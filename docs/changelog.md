@@ -22,6 +22,8 @@ Release notes for `quimb`.
 - Unnormalized [canonical partial traces](#MatrixProductState.partial_trace_canonical), [canonical local expectations](#MatrixProductState.local_expectation), and [`CircuitMPS.fidelity_estimate`](#CircuitMPS.fidelity_estimate) now account for scale stored in the MPS exponent.
 - [`gate_nonlocal`](#MatrixProductState.gate_nonlocal) and [`gate_with_submpo`](#MatrixProductState.gate_with_submpo) now work with the ``"zipup-oversample"``, ``"zipup-first"``, ``"fit-zipup"`` and ``"fit-projector"`` methods, and with the ``"srcmps"`` methods given a ``tn_fit`` to compress.
 - [`tensor_network_1d_compress`](#tensor_network_1d_compress): the ``"fit"`` and ``"srcmps"`` methods no longer modify a ``tn_fit`` dict passed in.
+- [`tensor_network_1d_compress`](#tensor_network_1d_compress): the ``"dm"`` method no longer under or overflows on long chains without ``equalize_norms``.
+- [`tensor_network_1d_compress`](#tensor_network_1d_compress): the ``"zipup"`` method no longer truncates worse when an input layer starts in a different gauge, for example a right canonical MPS.
 - [`tensor_network_ag_compress_projector`](#tensor_network_ag_compress_projector): no longer gives NaNs when a bond has zero singular values. Its ``smudge`` now defaults to ``None``, so simple update canonization uses its own nonzero default.
 
 ## v1.16.0 (2026-11-09)

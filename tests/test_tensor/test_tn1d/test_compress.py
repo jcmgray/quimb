@@ -405,6 +405,48 @@ def test_dm_truncating_matches_direct(symmetry, bond_orientation, direction):
     assert value_dm == pytest.approx(value_direct, rel=1e-8)
 
 
+def test_dm_unbalanced_scale_matches_direct():
+    """Check DM compression when its environments would under or overflow."""
+    L = 80
+    psi = qtn.MPS_rand_state(L, bond_dim=8, seed=7)
+    # same state norm, but the left half of the norm network scales by 1e-12
+    # per site and the right half by 1e12
+    for i, t in enumerate(psi):
+        t.modify(data=t.data * (1e-6 if i < L // 2 else 1e6))
+    options = {"max_bond": 4, "cutoff": 0.0}
+    psi_dm = qtn.tensor_network_1d_compress(psi, method="dm", **options)
+    psi_direct = qtn.tensor_network_1d_compress(
+        psi, method="direct", **options
+    )
+    # compare via canonization, since plain overlaps would underflow
+    for p in (psi_dm, psi_direct):
+        p.left_canonize()
+    assert psi_dm[L - 1].norm() == pytest.approx(psi_direct[L - 1].norm())
+    for p in (psi_dm, psi_direct):
+        p[L - 1].normalize_()
+    assert psi_dm.distance(psi_direct) < 1e-6
+
+
+def test_zipup_independent_of_mps_gauge():
+    """Check the zipup pseudo canonization gauges each layer along its own
+    chain, whatever the initial gauge of the MPS.
+    """
+    L = 30
+    psi = qtn.MPS_rand_state(L, bond_dim=8, seed=7)
+    A = qtn.MPO_rand(L, bond_dim=4, seed=8)
+    errors = []
+    for psi_gauged in (
+        psi.copy().left_canonize(),
+        psi.copy().right_canonize(),
+    ):
+        tn = psi_gauged.gate_with_op_lazy(A)
+        psi_zipup = qtn.tensor_network_1d_compress(
+            tn, method="zipup", max_bond=24, cutoff=0.0
+        )
+        errors.append(tn.distance_normalized(psi_zipup))
+    assert errors[1] == pytest.approx(errors[0], rel=1e-6)
+
+
 @requires_symmray
 @pytest.mark.parametrize("layer_tags", [None, ("KET", "BRA")])
 @pytest.mark.parametrize("direction", ["xmin", "xmax", "ymin", "ymax"])

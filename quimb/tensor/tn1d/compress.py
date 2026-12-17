@@ -606,8 +606,8 @@ def tensor_network_1d_compress_dm(
     left_envs[1] = norm.select(site_tags[0]).contract(
         drop_tags=True, **contract_opts
     )
-    if equalize_norms:
-        left_envs[1].normalize_()
+    # always normalize these to avoid long chains blowup - scale irrelevant
+    left_envs[1].normalize_()
     for i in range(2, N):
         left_envs[i] = tensor_contract(
             left_envs[i - 1],
@@ -615,8 +615,7 @@ def tensor_network_1d_compress_dm(
             drop_tags=True,
             **contract_opts,
         )
-        if equalize_norms:
-            left_envs[i].normalize_()
+        left_envs[i].normalize_()
 
     # build projectors and right environments
     Us = [None] * N
@@ -786,16 +785,14 @@ def tensor_network_1d_compress_dm(
             # we have already done one move -> have right envs
             right_ket_tensors.append(right_env_ket)
 
-        right_env_ket = tensor_contract(
+        right_env_ket, result_exponent = tensor_contract(
             *right_ket_tensors,
             drop_tags=True,
-            strip_exponent=equalize_norms,
+            # simple always strip, to avoid long chain blowup
+            strip_exponent=True,
             **contract_opts,
         )
-        if equalize_norms:
-            # accumulate stripped exponent
-            right_env_ket, result_exponent = right_env_ket
-            exponent += result_exponent
+        exponent += result_exponent
 
         # derive the bra environment by conjugating and relabeling the ket
         right_env_bra = right_env_ket.conj(
@@ -815,6 +812,10 @@ def tensor_network_1d_compress_dm(
     Us[0] = tensor_contract(
         *ket.select_tensors(site_tags[0]), right_env_ket, **contract_opts
     )
+    if not equalize_norms:
+        # put the stripped scale back into the canonical center only
+        Us[0].modify(data=Us[0].data * 10**exponent)
+        exponent = 0.0
 
     new = _form_final_tn_from_tensor_sequence(
         tn=tn,
@@ -956,6 +957,23 @@ def tensor_network_1d_compress_zipup(
         #     │ │ │ │ │ │ │ │ │ │
         #     ▶─▶─▶─▶─▶─▶─▶─▶─▶─○  MPS
         #
+        site_of = {
+            tid: i
+            for i, tag in enumerate(site_tags)
+            for tid in tn._get_tids_from_tags(tag)
+        }
+
+        def sorter(tid, tn, distances, connectivity):
+            # absorb whole sites in order, so each tensor is first reached
+            # from the site to its right. otherwise a layer with smaller
+            # bonds there, e.g. a right canonical MPS, is reached through
+            # the bonds within its own site and left ungauged
+            return (site_of[tid], connectivity[tid])
+
+        canonize_opts["span_opts"] = {
+            "sorter": sorter,
+            **ensure_dict(canonize_opts.get("span_opts")),
+        }
         tn = tn.canonize_around_(site_tags[-1], **canonize_opts)
 
     # zip along the bonds
