@@ -683,6 +683,7 @@ class Lazy:
             self.factor = x
         else:
             self.factor = self.factor * x
+        return self
 
     def __mul__(self, x):
         if self.factor is not None:
