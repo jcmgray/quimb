@@ -340,6 +340,15 @@ class TestLazy:
         h_ex = qu.ham_heis(n=4, sparse=sparse)[slice(*ownership), :]
         assert_allclose(h.toarray(), h_ex.toarray())
 
+    def test_imul(self):
+        hl = qu.Lazy(qu.ham_heis, n=4, shape=(16, 16))
+        hl *= 2
+        assert isinstance(hl, qu.Lazy)
+        assert hl.factor == 2
+        hl *= 3
+        assert hl.factor == 6
+        assert_allclose(hl(), 6 * qu.ham_heis(4))
+
     @pytest.mark.parametrize("backend", ["scipy", "lobpcg"])
     def test_project_eig(self, backend):
         Hl = qu.Lazy(qu.ham_heis, 4, sparse=True, shape=(16, 16), cyclic=True)
