@@ -1,3 +1,4 @@
+import cmath
 import math
 from unittest import mock
 
@@ -281,6 +282,24 @@ class TestLoopSeriesExpansion:
         z = process_loop_series_expansion_weights(weights, num_tensors)
 
         assert z == pytest.approx(1 - f)
+
+    @pytest.mark.parametrize("scalar", [complex, np.complex64, np.complex128])
+    def test_correction_complex_free_energy(self, scalar):
+        gloop = (0, 1, 2, 3)
+        num_tensors = 10
+        f = 0.2 + 0.3j
+        factor = cmath.exp(len(gloop) * f / num_tensors)
+        weights = {gloop: scalar(-f / factor)}
+
+        z = process_loop_series_expansion_weights(
+            weights, num_tensors, tol_correction=1e-6
+        )
+        factors = process_loop_series_expansion_weights(
+            weights, num_tensors, tol_correction=1e-6, return_all=True
+        )
+
+        assert z == pytest.approx(1 - f, rel=1e-5)
+        assert factors[gloop] == pytest.approx(factor, rel=1e-5)
 
     def test_correction_nonconvergence_raises(self):
         weights = {(0, 1, 2, 3): 1.0}

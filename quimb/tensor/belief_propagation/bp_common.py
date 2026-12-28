@@ -1,3 +1,4 @@
+import cmath
 import functools
 import math
 import operator
@@ -899,6 +900,14 @@ def parse_gloops_edge_induced(tn, gloops=None):
     return tuple(patches)
 
 
+def _suppression_factor(size, f, num_tensors):
+    """Exponential suppression factor of a loop with ``size`` tensors, given
+    the free energy ``f``. This is complex only if ``f`` is.
+    """
+    x = complex(size * f / num_tensors)
+    return cmath.exp(x) if x.imag else math.exp(x.real)
+
+
 def process_loop_series_expansion_weights(
     weights,
     num_tensors,
@@ -937,7 +946,7 @@ def process_loop_series_expansion_weights(
             fold = f
             try:
                 f = -sum(
-                    wl * math.exp(len(gloop) * fold / num_tensors)
+                    wl * _suppression_factor(len(gloop), fold, num_tensors)
                     for gloop, wl in weights.items()
                 )
             except OverflowError:
@@ -965,7 +974,8 @@ def process_loop_series_expansion_weights(
 
     if return_all:
         return {
-            gloop: math.exp(len(gloop) * f / num_tensors) for gloop in weights
+            gloop: _suppression_factor(len(gloop), f, num_tensors)
+            for gloop in weights
         }
 
     mantissa = mantissa * (1 - f)
