@@ -11,6 +11,7 @@ from .bp_common import (
     BeliefPropagationCommon,
     combine_local_contractions,
     create_lazy_community_edge_map,
+    normalize_message_pair,
 )
 
 
@@ -302,13 +303,10 @@ class L2BP(BeliefPropagationCommon):
         normalizing each message.
         """
         for i, j in self.edges:
-            tmi = self.messages[i, j]
-            tmj = self.messages[j, i]
-            nij = (tmi @ tmj) ** 0.5
-            nii = (tmi @ tmi) ** 0.25
-            njj = (tmj @ tmj) ** 0.25
-            tmi /= nij * nii / njj
-            tmj /= nij * njj / nii
+            self.messages[i, j], self.messages[j, i] = normalize_message_pair(
+                self.messages[i, j],
+                self.messages[j, i],
+            )
 
     def contract(self, strip_exponent=False, check_zero=True, **kwargs):
         """Contract the frobenius norm squared of the target tensor network via

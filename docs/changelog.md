@@ -29,6 +29,10 @@ Release notes for `quimb`.
 - [`tensor_network_1d_compress`](#tensor_network_1d_compress): the ``"dm"`` method no longer under or overflows on long chains without ``equalize_norms``.
 - [`tensor_network_1d_compress`](#tensor_network_1d_compress): the ``"zipup"`` method no longer truncates worse when an input layer starts in a different gauge, for example a right canonical MPS.
 - [`tensor_network_ag_compress_projector`](#tensor_network_ag_compress_projector): no longer gives NaNs when a bond has zero singular values. Its ``smudge`` now defaults to ``None``, so simple update canonization uses its own nonzero default.
+- [`D1BP.contract_gloop_expand`](#D1BP.contract_gloop_expand) and [`D1BP.contract_loop_series_expansion`](#D1BP.contract_loop_series_expansion): fix wrong signs and less accurate values for networks with negative or complex message overlaps. ``normalize_message_pairs`` now removes the sign or phase of each overlap in ``D1BP``, ``D2BP``, ``L1BP`` and ``L2BP``.
+- [`D1BP.contract_loop_series_expansion`](#D1BP.contract_loop_series_expansion): the multi-excitation correction no longer discards the imaginary part of the free energy for complex networks.
+- [`HD1BP.contract_gloop_expand`](#HD1BP.contract_gloop_expand): fix wrong values from leaving out single tensor regions, and NaNs for networks with negative message overlaps. Results now match [`D1BP.contract_gloop_expand`](#D1BP.contract_gloop_expand) on standard networks.
+- ``normalize_message_pairs`` in ``D1BP``, ``D2BP``, ``L1BP`` and ``L2BP`` now gives both messages the same norm when they are complex.
 
 ## v1.16.0 (2026-11-09)
 

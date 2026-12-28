@@ -9,6 +9,8 @@ TODO:
 
 """
 
+import itertools
+
 import autoray as ar
 
 import quimb.tensor as qtn
@@ -359,9 +361,12 @@ class HD1BP(BeliefPropagationCommon):
         for ind, tids in self.tn.ind_map.items():
             ms = [self.messages[tid, ind] for tid in tids]
             overlap = qtn.array_contract(ms, [(0,) for _ in ms], [])
-            overlap **= 1 / len(ms)
+            mag = ar.do("abs", overlap)
+            scale = mag ** (1 / len(ms))
+            # the root of a negative is nan, so absorb the phase on one message
+            ms[0] = ms[0] / (overlap / mag)
             for tid, m in zip(tids, ms):
-                self.messages[tid, ind] = m / overlap
+                self.messages[tid, ind] = m / scale
 
     def get_cluster(self, r, virtual=True, autocomplete=True):
         """Get the tensor network of a region ``r``, with all boundary
@@ -447,7 +452,10 @@ class HD1BP(BeliefPropagationCommon):
         if (gloops is None) or isinstance(gloops, (int, str)):
             gloops = tuple(self.tn.gen_gloops(gloops))
 
-        region_counts = gen_region_counts(gloops)
+        # include every tensor, so that the base expansion is the BP estimate
+        region_counts = gen_region_counts(
+            itertools.chain(gloops, ((tid,) for tid in self.tn.tensor_map))
+        )
 
         if progbar:
             import tqdm

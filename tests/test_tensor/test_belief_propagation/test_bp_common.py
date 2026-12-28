@@ -1,9 +1,11 @@
+import numpy as np
 import pytest
 
 import quimb.tensor as qtn
 import quimb.tensor.belief_propagation as qbp
 from quimb.tensor.belief_propagation.bp_common import (
     create_lazy_community_edge_map,
+    normalize_message_pair,
 )
 
 
@@ -101,3 +103,60 @@ class TestSweepOrder:
         bp_full = qbp.D2BP(psi)
         bp_full.run(max_iterations=100, tol=1e-12)
         assert bp_local.contract() == pytest.approx(bp_full.contract())
+
+
+class TestNormalizeMessagePairs:
+    @pytest.mark.parametrize("phase", [1.0, -1.0, 1j, np.exp(2.5j)])
+    @pytest.mark.parametrize("as_tensor", [False, True])
+    def test_pair_overlap_includes_phase(self, phase, as_tensor):
+        mi = phase * np.array([1.0, 2.0, 3.0])
+        mj = np.array([0.5, 0.1, 0.7])
+        if as_tensor:
+            mi, mj = qtn.Tensor(mi, ["a"]), qtn.Tensor(mj, ["a"])
+        ni, nj = normalize_message_pair(mi, mj)
+        assert ni @ nj == pytest.approx(1.0)
+        if as_tensor:
+            ni, nj = ni.data, nj.data
+        assert np.linalg.norm(ni) == pytest.approx(np.linalg.norm(nj))
+
+    def test_complex_message_with_zero_self_overlap(self):
+        # here mi @ mi = 0 without a conjugate
+        mi, mj = np.array([1.0, 1.0j]), np.array([1.0, 2.0])
+        ni, nj = normalize_message_pair(mi, mj)
+        assert ni @ nj == pytest.approx(1.0)
+        assert np.linalg.norm(ni) == pytest.approx(np.linalg.norm(nj))
+
+    @pytest.mark.parametrize("cls", ["D1BP", "D2BP", "L1BP", "L2BP"])
+    @pytest.mark.parametrize("dtype", ["float64", "complex128"])
+    def test_all_bonds(self, cls, dtype):
+        phys_dim = 2 if cls in ("D2BP", "L2BP") else None
+        tn = qtn.TN_from_edges_rand(
+            qtn.edges_2d_square(3, 3),
+            2,
+            phys_dim=phys_dim,
+            seed=6,
+            dist="uniform",
+            loc=-0.2,
+            dtype=dtype,
+        )
+        bp = getattr(qbp, cls)(tn)
+        bp.run(tol=1e-10, max_iterations=1000)
+        assert bp.converged
+        z = bp.contract()
+        bp.normalize_message_pairs()
+        # rescaling messages does not change the BP value
+        assert bp.contract() == pytest.approx(z)
+        if cls in ("L1BP", "L2BP"):
+            pairs = [(key, key[::-1]) for key in bp.edges]
+        else:
+            pairs = [
+                [(ix, tid) for tid in tids]
+                for ix, tids in tn.ind_map.items()
+                if len(tids) == 2
+            ]
+        assert len(pairs) == 12
+        for ki, kj in pairs:
+            mi, mj = bp.messages[ki], bp.messages[kj]
+            if cls == "D2BP":
+                mi, mj = mi.reshape(-1), mj.reshape(-1)
+            assert mi @ mj == pytest.approx(1.0)

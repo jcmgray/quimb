@@ -1,10 +1,11 @@
+import cmath
 import functools
 import math
 import operator
 
 import autoray as ar
 
-from quimb.tensor import TensorNetwork, array_contract, bonds
+from quimb.tensor import Tensor, TensorNetwork, array_contract, bonds
 from quimb.utils import RollingDiffMean
 
 
@@ -718,13 +719,18 @@ def compute_all_index_marginals_from_messages(tn, messages):
 
 
 def normalize_message_pair(mi, mj):
-    """Normalize a pair of messages such that `<mi|mj> = 1` and
-    `<mi|mi> = <mj|mj>` (but in general != 1).
+    """Normalize a pair of messages, either vectors or ``Tensor`` objects, such
+    that `mi @ mj = 1`, including the sign or phase, and both have equal
+    2-norm (but in general != 1).
     """
-    nij = ar.do("abs", mi @ mj) ** 0.5
-    nii = (mi @ mi) ** 0.25
-    njj = (mj @ mj) ** 0.25
-    return mi / (nij * nii / njj), mj / (nij * njj / nii)
+    x = mi @ mj
+    nij = ar.do("abs", x) ** 0.5
+    nii, njj = (
+        ar.do("linalg.norm", m.data if isinstance(m, Tensor) else m) ** 0.5
+        for m in (mi, mj)
+    )
+    # x / nij includes the phase of the overlap, so absorb it on mi only
+    return mi / (x / nij * nii / njj), mj / (nij * njj / nii)
 
 
 def maybe_get_thread_pool(thread_pool):
@@ -896,6 +902,14 @@ def parse_gloops_edge_induced(tn, gloops=None):
     return tuple(patches)
 
 
+def _suppression_factor(size, f, num_tensors):
+    """Exponential suppression factor of a loop with ``size`` tensors, given
+    the free energy ``f``. This is complex only if ``f`` is.
+    """
+    x = complex(size * f / num_tensors)
+    return cmath.exp(x) if x.imag else math.exp(x.real)
+
+
 def process_loop_series_expansion_weights(
     weights,
     num_tensors,
@@ -934,7 +948,7 @@ def process_loop_series_expansion_weights(
             fold = f
             try:
                 f = -sum(
-                    wl * math.exp(len(gloop) * fold / num_tensors)
+                    wl * _suppression_factor(len(gloop), fold, num_tensors)
                     for gloop, wl in weights.items()
                 )
             except OverflowError:
@@ -962,7 +976,8 @@ def process_loop_series_expansion_weights(
 
     if return_all:
         return {
-            gloop: math.exp(len(gloop) * f / num_tensors) for gloop in weights
+            gloop: _suppression_factor(len(gloop), f, num_tensors)
+            for gloop in weights
         }
 
     mantissa = mantissa * (1 - f)

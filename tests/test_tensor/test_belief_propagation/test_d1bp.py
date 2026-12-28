@@ -1,3 +1,4 @@
+import cmath
 import math
 from unittest import mock
 
@@ -122,6 +123,23 @@ class TestGloopExpand:
         z_min = getattr(bp, method)(gloops="min")
         # the only loop here is the 4-cycle, so both sizes agree
         assert z_auto == pytest.approx(z_min)
+
+    @pytest.mark.parametrize(
+        "method", ["contract_gloop_expand", "contract_loop_series_expansion"]
+    )
+    @pytest.mark.parametrize("dtype", ["float64", "complex128"])
+    def test_negative_or_complex_message_overlaps(self, method, dtype):
+        tn = qtn.TN2D_rand(
+            3, 3, D=2, seed=6, dist="uniform", loc=-0.2, dtype=dtype
+        )
+        bp = qbp.D1BP(tn)
+        bp.run(tol=1e-10, max_iterations=1000)
+        assert bp.converged
+        # the bug only shows if some overlap is not positive
+        overlaps = [bp.local_message_contract(ix) for ix in tn.ind_map]
+        assert any(abs(x - abs(x)) > 1e-3 * abs(x) for x in overlaps)
+        z = getattr(bp, method)(4)
+        assert z == pytest.approx(tn.contract(), rel=1e-2)
 
     def test_singleton_completion_for_product_and_sum(self):
         _, bp = _get_gloop_bp()
@@ -264,6 +282,24 @@ class TestLoopSeriesExpansion:
         z = process_loop_series_expansion_weights(weights, num_tensors)
 
         assert z == pytest.approx(1 - f)
+
+    @pytest.mark.parametrize("scalar", [complex, np.complex64, np.complex128])
+    def test_correction_complex_free_energy(self, scalar):
+        gloop = (0, 1, 2, 3)
+        num_tensors = 10
+        f = 0.2 + 0.3j
+        factor = cmath.exp(len(gloop) * f / num_tensors)
+        weights = {gloop: scalar(-f / factor)}
+
+        z = process_loop_series_expansion_weights(
+            weights, num_tensors, tol_correction=1e-6
+        )
+        factors = process_loop_series_expansion_weights(
+            weights, num_tensors, tol_correction=1e-6, return_all=True
+        )
+
+        assert z == pytest.approx(1 - f, rel=1e-5)
+        assert factors[gloop] == pytest.approx(factor, rel=1e-5)
 
     def test_correction_nonconvergence_raises(self):
         weights = {(0, 1, 2, 3): 1.0}
