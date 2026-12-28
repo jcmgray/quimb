@@ -718,13 +718,16 @@ def compute_all_index_marginals_from_messages(tn, messages):
 
 
 def normalize_message_pair(mi, mj):
-    """Normalize a pair of messages such that `<mi|mj> = 1` and
-    `<mi|mi> = <mj|mj>` (but in general != 1).
+    """Normalize a pair of messages, either vectors or ``Tensor`` objects, such
+    that `mi @ mj = 1`, including the sign or phase, and `mi @ mi` and
+    `mj @ mj` have equal magnitude (but in general != 1).
     """
-    nij = ar.do("abs", mi @ mj) ** 0.5
+    x = mi @ mj
+    nij = ar.do("abs", x) ** 0.5
     nii = (mi @ mi) ** 0.25
     njj = (mj @ mj) ** 0.25
-    return mi / (nij * nii / njj), mj / (nij * njj / nii)
+    # x / nij includes the phase of the overlap, which only mi absorbs
+    return mi / (x / nij * nii / njj), mj / (nij * njj / nii)
 
 
 def maybe_get_thread_pool(thread_pool):

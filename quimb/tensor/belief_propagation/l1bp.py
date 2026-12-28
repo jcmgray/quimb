@@ -5,6 +5,7 @@ from .bp_common import (
     BeliefPropagationCommon,
     combine_local_contractions,
     create_lazy_community_edge_map,
+    normalize_message_pair,
 )
 
 
@@ -269,13 +270,10 @@ class L1BP(BeliefPropagationCommon):
         `<m_i|m_i> = <m_j|m_j>` (but in general != 1).
         """
         for i, j in self.edges:
-            tmi = self.messages[i, j]
-            tmj = self.messages[j, i]
-            nij = abs(tmi @ tmj) ** 0.5
-            nii = (tmi @ tmi) ** 0.25
-            njj = (tmj @ tmj) ** 0.25
-            tmi /= nij * nii / njj
-            tmj /= nij * njj / nii
+            self.messages[i, j], self.messages[j, i] = normalize_message_pair(
+                self.messages[i, j],
+                self.messages[j, i],
+            )
 
 
 def contract_l1bp(
