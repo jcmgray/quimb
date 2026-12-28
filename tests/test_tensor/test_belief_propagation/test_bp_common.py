@@ -115,7 +115,16 @@ class TestNormalizeMessagePairs:
             mi, mj = qtn.Tensor(mi, ["a"]), qtn.Tensor(mj, ["a"])
         ni, nj = normalize_message_pair(mi, mj)
         assert ni @ nj == pytest.approx(1.0)
-        assert abs(ni @ ni) == pytest.approx(abs(nj @ nj))
+        if as_tensor:
+            ni, nj = ni.data, nj.data
+        assert np.linalg.norm(ni) == pytest.approx(np.linalg.norm(nj))
+
+    def test_complex_message_with_zero_self_overlap(self):
+        # here mi @ mi = 0 without a conjugate
+        mi, mj = np.array([1.0, 1.0j]), np.array([1.0, 2.0])
+        ni, nj = normalize_message_pair(mi, mj)
+        assert ni @ nj == pytest.approx(1.0)
+        assert np.linalg.norm(ni) == pytest.approx(np.linalg.norm(nj))
 
     @pytest.mark.parametrize("cls", ["D1BP", "D2BP", "L1BP", "L2BP"])
     @pytest.mark.parametrize("dtype", ["float64", "complex128"])

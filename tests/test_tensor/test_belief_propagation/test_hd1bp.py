@@ -55,6 +55,45 @@ def test_gloop_expand_default_gloops_use_the_automatic_size():
     assert z_auto == pytest.approx(bp.contract_gloop_expand(gloops=4))
 
 
+class TestGloopExpand:
+    @pytest.mark.parametrize("loc", [0.5, -0.2])
+    @pytest.mark.parametrize("dtype", ["float64", "complex128"])
+    def test_matches_d1bp(self, loc, dtype):
+        # with loc=-0.2 some message overlaps are negative or complex
+        tn = qtn.TN2D_rand(
+            3, 3, D=2, seed=6, dist="uniform", loc=loc, dtype=dtype
+        )
+        zs = []
+        for cls in (qbp.HD1BP, qbp.D1BP):
+            bp = cls(tn)
+            bp.run(tol=1e-12, max_iterations=1000)
+            assert bp.converged
+            zs.append(bp.contract_gloop_expand(4))
+        assert zs[0] == pytest.approx(zs[1], rel=1e-6)
+        assert zs[0] == pytest.approx(tn.contract(), rel=1e-2)
+
+    def test_no_gloops_matches_bp_hyper(self):
+        htn = qtn.HTN_random_ksat(3, 20, alpha=2.0, seed=42, mode="dense")
+        bp = qbp.HD1BP(htn)
+        bp.run(tol=1e-12)
+        assert bp.converged
+        z = bp.contract()
+        assert bp.contract_gloop_expand(gloops=()) == pytest.approx(z)
+
+    def test_normalize_negative_overlap(self):
+        a = qtn.Tensor([1.0, -2.0], ["x"])
+        b = qtn.Tensor([1.0, 1.0], ["x"])
+        tn = a | b
+        bp = qbp.HD1BP(tn)
+        bp.run()
+        z = bp.contract()
+        assert z == pytest.approx(-1.0)
+        bp.normalize_messages()
+        ma, mb = (bp.messages[tid, "x"] for tid in tn.ind_map["x"])
+        assert ma @ mb == pytest.approx(1.0)
+        assert bp.contract() == pytest.approx(z)
+
+
 @pytest.mark.parametrize("damping", [0.0, 0.1])
 @pytest.mark.parametrize("diis", [False, True])
 def test_contract_normal(damping, diis):

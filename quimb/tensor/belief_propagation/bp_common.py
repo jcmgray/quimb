@@ -5,7 +5,7 @@ import operator
 
 import autoray as ar
 
-from quimb.tensor import TensorNetwork, array_contract, bonds
+from quimb.tensor import Tensor, TensorNetwork, array_contract, bonds
 from quimb.utils import RollingDiffMean
 
 
@@ -720,14 +720,16 @@ def compute_all_index_marginals_from_messages(tn, messages):
 
 def normalize_message_pair(mi, mj):
     """Normalize a pair of messages, either vectors or ``Tensor`` objects, such
-    that `mi @ mj = 1`, including the sign or phase, and `mi @ mi` and
-    `mj @ mj` have equal magnitude (but in general != 1).
+    that `mi @ mj = 1`, including the sign or phase, and both have equal
+    2-norm (but in general != 1).
     """
     x = mi @ mj
     nij = ar.do("abs", x) ** 0.5
-    nii = (mi @ mi) ** 0.25
-    njj = (mj @ mj) ** 0.25
-    # x / nij includes the phase of the overlap, which only mi absorbs
+    nii, njj = (
+        ar.do("linalg.norm", m.data if isinstance(m, Tensor) else m) ** 0.5
+        for m in (mi, mj)
+    )
+    # x / nij includes the phase of the overlap, so absorb it on mi only
     return mi / (x / nij * nii / njj), mj / (nij * njj / nii)
 
 
