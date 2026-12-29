@@ -258,8 +258,9 @@ def object_to_url(name):
 def discover_doc_pages():
     """Collect known documentation source pages by docname."""
     doc_pages = {}
+    nested = {}
 
-    for path in DOCS_DIR.rglob("*"):
+    for path in sorted(DOCS_DIR.rglob("*")):
         if not path.is_file() or path.suffix not in DOC_SUFFIXES:
             continue
 
@@ -272,10 +273,13 @@ def discover_doc_pages():
         docname = relative.with_suffix("").as_posix()
         doc_pages[docname] = docname
 
-        basename = relative.stem
-        existing = doc_pages.get(basename)
-        if existing is None or existing == basename:
-            doc_pages[basename] = docname
+        if len(relative.parts) > 1:
+            nested.setdefault(relative.stem, set()).add(docname)
+
+    # also allow nested pages by basename, if not top level or ambiguous
+    for basename, docnames in nested.items():
+        if basename not in doc_pages and len(docnames) == 1:
+            (doc_pages[basename],) = docnames
 
     return doc_pages
 
