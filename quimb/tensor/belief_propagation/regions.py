@@ -4,6 +4,32 @@ import functools
 import itertools
 
 
+def _gen_intersections(regions):
+    """Generate nonempty intersections of any number of regions."""
+    seen = set()
+    lookup = {}
+    for r in regions:
+        if r in seen:
+            continue
+        seen.add(r)
+
+        # the previous regions are already closed under intersection
+        overlaps = set()
+        for node in r:
+            others = lookup.setdefault(node, [])
+            overlaps.update(others)
+            others.append(r)
+
+        # index new intersections too, so later regions can intersect them
+        for other in overlaps:
+            sub = r & other
+            if sub not in seen:
+                seen.add(sub)
+                for node in sub:
+                    lookup[node].append(sub)
+                yield sub
+
+
 def cached_region_property(name):
     """Decorator for caching information about regions."""
 
@@ -31,11 +57,10 @@ class RegionGraph:
     regions : Iterable[Sequence[Hashable]]
         Generating regions.
     autocomplete : bool, optional
-        Whether to automatically add all intersecting sub-regions, to guarantee
-        a balanced region graph, i.e. one where each variable has an overall
-        count of 1, with over- or under-counting.
+        Add all nonempty intersections so each node has total count 1.
     autoprune : bool, optional
-        Whether to automatically remove all regions with a count of zero.
+        Remove zero-count regions unless they are needed to enforce
+        consistency between their parents.
     """
 
     def __init__(
@@ -158,36 +183,53 @@ class RegionGraph:
         for node in region:
             self.lookup[node].remove(region)
 
-        # remove from parents and children, joining those up
+        # reconnect only immediate parents and children, since another
+        # path between them may still exist
         parents = self.parents.pop(region)
         children = self.children.pop(region)
-        for p in parents:
-            self.children[p].remove(region)
-            self.children[p].update(children)
         for c in children:
             self.parents[c].remove(region)
-            self.parents[c].update(parents)
+        for p in parents:
+            self.children[p].remove(region)
+            for c in children:
+                if not any(c < other for other in self.children[p]):
+                    self.children[p].add(c)
+                    self.parents[c].add(p)
 
         self.reset_info()
 
     def autocomplete(self):
-        """Add all missing intersecting sub-regions."""
-        if self.base_nodes:
-            # all regions are overlapping
-            rs = self.regions
-            for i in range(len(rs)):
-                for j in range(i + 1, len(rs)):
-                    self.add_region(rs[i] & rs[j])
-        else:
-            for r in self.regions:
-                for other in self.get_overlapping(r):
-                    self.add_region(r & other)
+        """Add all missing nonempty intersections of regions."""
+        for r in _gen_intersections(self.regions):
+            self.add_region(r)
+
+    def _is_connected(self, regions):
+        """Check connectivity using only edges within ``regions``."""
+        remaining = set(regions)
+        if len(remaining) < 2:
+            return True
+        queue = [remaining.pop()]
+        while queue and remaining:
+            r = queue.pop()
+            for neighbors in (self.parents[r], self.children[r]):
+                found = remaining.intersection(neighbors)
+                remaining.difference_update(found)
+                queue.extend(found)
+        return not remaining
 
     def autoprune(self):
-        """Remove all regions with a count of zero."""
-        for r in self.regions:
-            if self.get_count(r) == 0:
-                self.remove_region(r)
+        """Remove zero-count regions with connected ancestors. Paths through
+        strict supersets already enforce agreement on the whole region.
+        """
+        # decide before removing anything, while the ancestor cache is valid
+        redundant = [
+            r
+            for r in self.regions
+            if self.get_count(r) == 0
+            and self._is_connected(self.get_ancestors(r))
+        ]
+        for r in redundant:
+            self.remove_region(r)
 
     def autoextend(self, regions=None):
         """Extend this region graph upwards by adding in all pairwise unions of
@@ -206,9 +248,7 @@ class RegionGraph:
                 self.add_region(r | other)
 
     def get_parents(self, region):
-        """Get all ancestors that contain the given region, but do not contain
-        any other regions that themselves contain the given region.
-        """
+        """Get the immediate strict supersets of ``region``."""
         return self.parents[region]
 
     def get_children(self, region):
@@ -256,28 +296,17 @@ class RegionGraph:
 
     @cached_region_property("coparent_pairs")
     def get_coparent_pairs(self, region):
-        """Get all regions which are direct parents of any descendant of the
-        given region, but not themselves descendants of the given region.
+        """Get all message edges entering the region or its descendants
+        from outside that set (Yedidia et al., 2005, Eq. 113). A parent
+        can send separate messages to several descendants.
         """
-        # start with direct parents
-        coparent_pairs = [(p, region) for p in self.get_parents(region)]
-
-        # get all descendents
-        rds = self.get_descendents(region)
-
-        # exclude the region and its descendents
-        seen = {region, *rds}
-
-        # for each descendant
-        for rd in rds:
-            # add only its parents...
-            for rdp in self.get_parents(rd):
-                # ... which are not themselves descendents
-                if rdp not in seen:
-                    coparent_pairs.append((rdp, rd))
-                    seen.add(rdp)
-
-        return coparent_pairs
+        interior = {region, *self.get_descendents(region)}
+        return [
+            (p, r)
+            for r in interior
+            for p in self.parents[r]
+            if p not in interior
+        ]
 
     @cached_region_property("count")
     def get_count(self, region):
@@ -304,18 +333,13 @@ class RegionGraph:
 
     @cached_region_property("message_parts")
     def get_message_parts(self, pair):
-        """Get the three contribution groups for a GBP message from region
-        `source` to region `target`. 1. The part of region `source` that is
-        not part of target, i.e. the factors to include. 2. The messages that
-        appear in the numerator of the update equation. 3. The messages that
-        appear in the denominator of the update equation.
+        """Get the factors and messages for a parent-to-child GBP update
+        (Yedidia et al., 2005, Eq. 114).
 
         Parameters
         ----------
-        source : Region
-            The source region, should be a parent of `target`.
-        target : Region
-            The target region, should be a child of `source`.
+        pair : tuple[Region, Region]
+            The (source, target) pair of parent and child regions.
 
         Returns
         -------
@@ -346,16 +370,22 @@ class RegionGraph:
 
         return factors, pairs_mul, pairs_div
 
-    def isbalanced(self) -> bool:
-        """Check if the region graph is balanced, i.e. each variable has an
-        overall count of 1.
+    def isbalanced(self, *, check_connected=False) -> bool:
+        """Check that each node has total count 1.
+
+        Parameters
+        ----------
+        check_connected : bool, optional
+            Also require the regions containing each node to be connected.
         """
-        counts = {}
-        for r in self.regions:
-            c = self.get_count(r)
-            for node in r:
-                counts[node] = counts.get(node, 0) + c
-        return set(counts.values()) <= {1}
+        for regions in self.lookup.values():
+            if not regions:
+                continue
+            if sum(map(self.get_count, regions)) != 1:
+                return False
+            if check_connected and not self._is_connected(regions):
+                return False
+        return True
 
     def istotallybalanced(self) -> bool:
         """Check if the region graph is totally balanced, i.e. the total count
@@ -476,17 +506,15 @@ def trie_gen_subsets(trie, region):
 
 
 def gen_region_counts(regions, autocomplete=True, autoprune=True):
-    """Lazily generate all intersecting regions and their counts. This is
-    faster that constructing the full RegionGraph, using a trie to get
-    all subsets (descendants) of each region.
+    """Generate regions and their counts using a trie to find subsets
+    without constructing the full region graph.
 
     Parameters
     ----------
     regions : Iterable[Sequence[Hashable]]
         Generating regions.
     autocomplete : bool, optional
-        Whether to automatically add all intersecting sub-regions, to guarantee
-        a complete region graph.
+        Add all nonempty intersections of the generating regions.
     autoprune : bool, optional
         Whether to automatically remove all regions with a count of zero.
         Default is True.
@@ -510,32 +538,18 @@ def gen_region_counts(regions, autocomplete=True, autoprune=True):
     if base_region:
         regions = tuple(r - base_region for r in regions)
 
-    counts = {}
-    # for intersections
-    lookup = {}
-    # for subsets
+    counts = dict.fromkeys(regions, 0)
+    if autocomplete:
+        # after stripping the common nodes, the intersection of all the
+        # regions is represented by the empty set
+        if base_region:
+            counts[frozenset()] = 0
+        for r in _gen_intersections(regions):
+            counts[r] = 0
+
     trie = {}
-
-    for ri in regions:
-        counts[ri] = 0
-        trie_add(trie, ri)
-
-        if autocomplete:
-            # simultenously get previous overlapping regions ...
-            rjs = set()
-            for node in ri:
-                others = lookup.setdefault(node, [])
-                for rj in others:
-                    rjs.add(rj)
-                # ... as well as then inserting current region
-                others.append(ri)
-
-            # find intersections with all previous overlapping
-            for rj in rjs:
-                rij = ri & rj
-                if rij not in counts:
-                    counts[rij] = 0
-                    trie_add(trie, rij)
+    for r in counts:
+        trie_add(trie, r)
 
     # by ordering by size, we ensure visiting all ancestors first
     for ri in sorted(counts, key=len, reverse=True):

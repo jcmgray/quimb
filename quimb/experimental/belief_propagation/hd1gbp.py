@@ -6,22 +6,10 @@ from quimb.tensor.belief_propagation import (
     RegionGraph,
     combine_local_contractions,
 )
-from quimb.tensor.belief_propagation.bp_common import BeliefPropagationCommon
-
-
-def auto_add_indices(tn, regions):
-    """Make sure all indices incident to any tensor in each region are
-    included in the region.
-    """
-    new_regions = []
-    for r in regions:
-        new_r = set(r)
-        tids = [x for x in new_r if isinstance(x, int)]
-        for tid in tids:
-            t = tn.tensor_map[tid]
-            new_r.update(t.inds)
-        new_regions.append(frozenset(new_r))
-    return new_regions
+from quimb.tensor.belief_propagation.bp_common import (
+    BeliefPropagationCommon,
+    auto_add_indices,
+)
 
 
 class HD1GBP(BeliefPropagationCommon):
@@ -32,14 +20,18 @@ class HD1GBP(BeliefPropagationCommon):
     tn : TensorNetwork
         The hyper tensor network to run GBP on.
     regions : sequence[sequence[int | str]]
-        The regions to use for GBP. Each region can be a set of tids and
-        indices. If a tid is present in a region, all its indices are
-        automatically included in the region when ``autocomplete=True``.
+        Sets of tids and indices. Every tid must appear in at least one
+        region. With ``autocomplete=False``, each region must also include
+        all indices of its tids.
+    messages : dict or callable, optional
+        Initial message tensors keyed by (parent, child), or a function
+        taking a message shape and returning an array.
     autocomplete : bool, optional
-        Whether to automatically compute all intersection subregions for the
-        RegionGraph.
+        Add each tensor's indices and all nonempty region intersections.
+        If disabled, provide a connected, balanced set of regions for each
+        tid and index.
     autoprune : bool, optional
-        Whether to automatically remove all regions with a count of zero.
+        Remove zero-count regions whose ancestors already enforce agreement.
     damping : float, optional
         The damping factor to use for the messages.
     optimize : str, optional
@@ -73,6 +65,23 @@ class HD1GBP(BeliefPropagationCommon):
             autoprune=autoprune,
         )
 
+        missing = tn.tensor_map.keys() - self.rg.lookup.keys()
+        if missing:
+            raise ValueError(f"Regions do not cover tids {missing}.")
+
+        if not autocomplete:
+            for tid, t in tn.tensor_map.items():
+                for r in self.rg.lookup[tid]:
+                    if not r.issuperset(t.inds):
+                        raise ValueError(
+                            f"Region {r} is missing indices of tid {tid}."
+                        )
+            if not self.rg.isbalanced(check_connected=True):
+                raise ValueError(
+                    "Regions containing each tid and index must be "
+                    "connected and have total count 1."
+                )
+
         if callable(messages):
             self._message_init_function = messages
             self.messages = {}
@@ -84,10 +93,10 @@ class HD1GBP(BeliefPropagationCommon):
             self.messages = {}
 
         self.new_messages = {}
-        self.contract_opts = dict(
-            optimize=optimize,
-            drop_tags=True,
-        )
+        self.contract_opts = {
+            "optimize": optimize,
+            "drop_tags": True,
+        }
 
     def get_message_tensors(self, source, target):
         """Get all message tensors needed to compute the message from
@@ -268,6 +277,9 @@ class HD1GBP(BeliefPropagationCommon):
 
         for r in self.rg.regions:
             c = self.rg.get_count(r)
+            if c == 0:
+                # this region only enforces consistency between beliefs
+                continue
             ts = self.get_belief_tensors(r)
             if ts:
                 zr = tensor_contract(*ts, output_inds=(), **self.contract_opts)

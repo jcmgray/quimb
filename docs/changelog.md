@@ -15,6 +15,7 @@ Release notes for `quimb`.
 
 ### Bug fixes (1.16.1)
 
+- [`RegionGraph`](#RegionGraph) and [`gen_region_counts`](#gen_region_counts) now include higher-order intersections when computing region counts. Pruning keeps immediate parent links and preserves zero-count regions needed for consistent beliefs. Experimental ``HD1GBP`` now includes all incoming messages from each parent and rejects incomplete region coverage.
 - [`CircuitBase.from_openqasm2_str`](#CircuitBase.from_openqasm2_str) now substitutes custom gate parameters and qubits by whole name, so overlapping names no longer give wrong values or errors. Expression arguments to custom gates also keep their precedence in both OpenQASM parsers ({issue}`437`).
 - [`CircuitMPS`](#CircuitMPS): fix wrong local expectations and slightly worse truncation after a ``SWAP`` gate, caused by [`swap_sites_with_compress`](#TensorNetwork1DFlat.swap_sites_with_compress) not updating the orthogonality center with the default ``absorb="both"`` ({issue}`438`).
 - [`CircuitMPS`](#CircuitMPS): a gate applied with its own ``info``, or with ``info=None``, no longer leaves the circuit with a stale orthogonality center, which gave wrong local expectations and samples.
