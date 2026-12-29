@@ -960,6 +960,99 @@ def test_decomp_svd_via_eig(
             assert np.linalg.norm(x - (U @ VH)) < 0.2
 
 
+class TestSvdViaEigZero:
+    @pytest.mark.parametrize(
+        "backend", ["numpy", jax_case, tensorflow_case, pytorch_case]
+    )
+    @pytest.mark.parametrize("shape", [(4, 4), (6, 4), (4, 6)])
+    @pytest.mark.parametrize(
+        "absorb",
+        [
+            None,
+            "both",
+            "left",
+            "right",
+            "lorthog",
+            "rorthog",
+            "lfactor",
+            "rfactor",
+            "lsqrt",
+            "rsqrt",
+            "s",
+        ],
+    )
+    @pytest.mark.parametrize("cutoff", [0.0, 1e-10])
+    def test_zero_matrix(self, backend, shape, absorb, cutoff):
+        xp = ar.get_namespace(backend)
+        x = xp.asarray(np.zeros(shape, dtype=np.float32))
+        U, s, VH = array_split(
+            x, method="svd:eig", absorb=absorb, cutoff=cutoff
+        )
+        for arr in (U, s, VH):
+            if arr is not None:
+                arr_np = ar.to_numpy(arr)
+                assert np.isfinite(arr_np).all()
+                assert arr_np.dtype == np.float32
+        if s is not None:
+            assert np.all(ar.to_numpy(s) == 0.0)
+
+    @pytest.mark.parametrize("shape", [(4, 4), (6, 4), (4, 6)])
+    @pytest.mark.parametrize("descending", [True, False])
+    @pytest.mark.parametrize("absorb", [None, "both", "left", "right"])
+    @pytest.mark.parametrize("dtype", ["float32", "complex64"])
+    def test_zero_matrix_generic_direct(
+        self, shape, descending, absorb, dtype
+    ):
+        from quimb.tensor.decomp import svd_via_eig
+
+        x = np.zeros(shape, dtype=dtype)
+        U, s, VH = svd_via_eig(x, absorb=absorb, descending=descending)
+        for arr in (U, s, VH):
+            if arr is not None:
+                assert np.isfinite(arr).all()
+        if s is not None:
+            assert np.all(s == 0.0)
+
+    @pytest.mark.parametrize(
+        "backend", ["numpy", jax_case, tensorflow_case, pytorch_case]
+    )
+    @pytest.mark.parametrize("shape", [(6, 4), (4, 6)])
+    @pytest.mark.parametrize("absorb", [None, "both", "left", "right"])
+    def test_batch_with_zero_slice(self, backend, shape, absorb):
+        xp = ar.get_namespace(backend)
+        rng = np.random.default_rng(42)
+        nz = rng.standard_normal(shape).astype(np.float32)
+        z = np.zeros(shape, dtype=np.float32)
+        x = xp.asarray(np.stack([nz, z]))
+
+        U, s, VH = array_split(x, method="svd:eig", absorb=absorb, cutoff=0.0)
+        for arr in (U, s, VH):
+            if arr is not None:
+                assert np.isfinite(ar.to_numpy(arr)).all()
+
+        U_np = ar.to_numpy(U)
+        VH_np = ar.to_numpy(VH)
+        if absorb is None:
+            s_np = ar.to_numpy(s)
+            assert np.all(s_np[1] == 0.0)
+            recon = (U_np * s_np[:, None, :]) @ VH_np
+        else:
+            recon = U_np @ VH_np
+
+        assert recon[0] == pytest.approx(nz, abs=1e-4)
+        assert np.all(recon[1] == 0.0)
+
+    @pytest.mark.parametrize("backend", ["numpy", jax_case, pytorch_case])
+    @pytest.mark.parametrize("shape", [(6, 4), (4, 6)])
+    def test_gram_underflow_tiny_float32(self, backend, shape):
+        xp = ar.get_namespace(backend)
+        x = xp.asarray(np.eye(*shape, dtype=np.float32) * np.float32(1e-25))
+        U, s, VH = array_split(x, method="svd:eig", absorb=None, cutoff=0.0)
+        assert np.isfinite(ar.to_numpy(U)).all()
+        assert np.isfinite(ar.to_numpy(VH)).all()
+        assert np.all(ar.to_numpy(s) == 0.0)
+
+
 @pytest.mark.parametrize("da", [5, 7])
 @pytest.mark.parametrize("db", [5, 7])
 @pytest.mark.parametrize("k", [-1, 4])

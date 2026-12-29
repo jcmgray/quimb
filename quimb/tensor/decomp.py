@@ -1334,6 +1334,7 @@ def svd_via_eig(
             smax = s[..., 0:1]
         else:
             smax = s[..., -1:]
+        smax = xp.where(smax > 0.0, smax, 1.0)
         cutoff = smax * eps * max(m, n)
         sinv = safe_inverse(s, cutoff)
         U = Us * sinv[..., None, :]
@@ -1397,6 +1398,7 @@ def svd_via_eig(
             smax = s[..., 0:1]
         else:
             smax = s[..., -1:]
+        smax = xp.where(smax > 0.0, smax, 1.0)
         cutoff = smax * eps * max(m, n)
         sinv = safe_inverse(s, cutoff)
         VH = sinv[..., :, None] * sVH
@@ -1579,7 +1581,10 @@ def _svd_via_eig_numba(
         s = np.sqrt(s2)
 
         eps = np.finfo(s.dtype).eps
-        cutoff = np.max(s) * eps * max(m, n)
+        smax = np.max(s)
+        if smax <= 0.0:
+            smax = 1.0
+        cutoff = smax * eps * max(m, n)
         sinv = safe_inverse_numba(s, cutoff)
         U = Us * sinv[None, :]
 
@@ -1625,7 +1630,10 @@ def _svd_via_eig_numba(
         s = np.sqrt(s2)
 
         eps = np.finfo(s.dtype).eps
-        cutoff = np.max(s) * eps * max(m, n)
+        smax = np.max(s)
+        if smax <= 0.0:
+            smax = 1.0
+        cutoff = smax * eps * max(m, n)
         sinv = safe_inverse_numba(s, cutoff)
         VH = sinv[:, None] * sVH
 
