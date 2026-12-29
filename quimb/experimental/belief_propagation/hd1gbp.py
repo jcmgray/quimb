@@ -25,11 +25,12 @@ def _message_inverse(x, cutoff=None):
 
     xp = get_namespace(x)
     if cutoff is None:
+        # noise from cancelling terms can grow far above eps
         try:
-            cutoff = 100 * xp.finfo(x.dtype).eps
+            cutoff = xp.finfo(x.dtype).eps ** 0.5
         except (ImportError, TypeError, ValueError):
             # lazy arrays may have no concrete dtype
-            cutoff = 100 * np.finfo(float).eps
+            cutoff = np.finfo(float).eps ** 0.5
 
     # mask before division too, since both branches of where are evaluated
     keep = xp.abs(x) > cutoff
@@ -109,7 +110,8 @@ class HD1GBP(BeliefPropagationCommon):
     cutoff : float, optional
         Treat denominator entries of absolute value at or below this
         threshold as forbidden states, setting their inverse to zero.
-        Defaults to 100 times the machine epsilon of each message dtype.
+        Defaults to the square root of the machine epsilon of each message
+        dtype, about 1.5e-8 in double and 3.5e-4 in single precision.
         Set to zero to exclude only exact zeros.
     optimize : str, optional
         The contraction path optimization strategy to use.

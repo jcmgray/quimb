@@ -213,6 +213,26 @@ class TestHD1GBP:
             tol = 2e-5 if dtype == "float32" else 1e-10
             assert bp.contract() == pytest.approx(exact, rel=tol)
 
+    @pytest.mark.parametrize("dtype", ["float32", "float64"])
+    def test_cancelling_noise(self, dtype):
+        tn, regions = pinned_grid("cancelling")
+        tn = tn.astype(dtype)
+        exact = tn.contract(output_inds=(), optimize="greedy")
+        rng = np.random.default_rng(42)
+        eps = np.finfo(dtype).eps
+        tol = 2e-5 if dtype == "float32" else 1e-10
+        for _ in range(10):
+            # mimic the rounding differences between platforms
+            noisy = tn.copy()
+            for t in noisy:
+                if t.ndim == 1:
+                    kick = eps * rng.integers(-1, 2, size=t.shape)
+                    t.modify(data=(t.data * (1 + kick)).astype(dtype))
+            bp = HD1GBP(noisy, regions, optimize="greedy")
+            bp.run(max_iterations=200, tol=5e-6, tol_rolling_diff=0)
+            assert bp.converged
+            assert bp.contract() == pytest.approx(exact, rel=tol)
+
     @pytest.mark.parametrize("backend", ["numpy", jax_case, pytorch_case])
     def test_zero_denominator(self, backend):
         tn = make_network("xab", "xbc", "xac")
@@ -229,7 +249,7 @@ class TestHD1GBP:
         "dtype", ["float32", "float64", "complex64", "complex128"]
     )
     def test_cutoff(self, dtype):
-        tiny = 100 * np.finfo(dtype).eps
+        tiny = np.finfo(dtype).eps ** 0.5
         z = 2j if np.issubdtype(dtype, np.complexfloating) else 2.0
         x = np.array([0, tiny, -2 * tiny, z], dtype=dtype)
         with np.errstate(divide="raise", invalid="raise"):
