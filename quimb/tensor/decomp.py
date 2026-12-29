@@ -776,7 +776,7 @@ def _trim_and_renorm_svd_result(
             "decompositions. Use cutoff_mode='abs' or 'rel'."
         )
 
-    if (cutoff > 0.0) or (renorm > 0):
+    if cutoff > 0.0:
         # need to dynamically truncate based on spectrum
         if cutoff_mode == cutoff_mode_abs:
             n_chi = xp.count_nonzero(sabs > cutoff, axis=-1)
@@ -790,22 +790,29 @@ def _trim_and_renorm_svd_result(
             n_chi = xp.count_nonzero(sabs > cutoff * smax, axis=-1)
 
         elif cutoff_mode in cumulative_modes:
+            is_rel = cutoff_mode in (cutoff_mode_rsum1, cutoff_mode_rsum2)
+            if is_rel:
+                # work in units of smax so squaring cannot over- or underflow
+                smax = sabs[..., 0:1]
+                s_work = sabs / xp.where(smax > 0, smax, 1.0)
+            else:
+                s_work = sabs
+
             if cutoff_mode in (cutoff_mode_sum2, cutoff_mode_rsum2):
-                pow = 2
-                sp = sabs**pow
+                sp = s_work**2
             else:
-                pow = 1
-                sp = sabs
+                sp = s_work
 
-            csp = xp.cumsum(sp, axis=-1)
-            tot = csp[..., -1:]
+            # accumulate from smallest to largest so tiny tail weights are not
+            # lost to rounding against the leading singular values
+            csp_rev = xp.cumsum(xp.flip(sp, axis=-1), axis=-1)
 
-            if cutoff_mode in (cutoff_mode_rsum1, cutoff_mode_rsum2):
-                above_thresh = csp < tot * (1 - cutoff)
+            if is_rel:
+                target = csp_rev[..., -1:] * cutoff
             else:
-                above_thresh = csp < tot - cutoff
+                target = cutoff
 
-            n_chi = xp.count_nonzero(above_thresh, axis=-1) + 1
+            n_chi = xp.count_nonzero(csp_rev > target, axis=-1)
 
         if batch_dims:
             # batch -> take maximum bond needed for any single batch
@@ -831,19 +838,22 @@ def _trim_and_renorm_svd_result(
 
         if renorm > 0:
             # norm preservation is independent of the truncation criterion
-            if cutoff_mode in cumulative_modes and renorm == pow:
-                total = tot
-                kept = csp[..., n_chi - 1 : n_chi]
-            else:
-                weights = sabs**renorm
-                total = xp.sum(weights, axis=-1, keepdims=True)
-                kept = xp.sum(weights[..., :n_chi], axis=-1, keepdims=True)
-            norm = (total / xp.where(kept > 0, kept, 1)) ** (1 / renorm)
-            norm = xp.where(kept > 0, norm, 1)
-            s *= norm
+            smax = sabs[..., 0:1]
+            weights = (sabs / xp.where(smax > 0, smax, 1.0)) ** renorm
+            kept = xp.sum(weights[..., :n_chi], axis=-1, keepdims=True)
+            discarded = xp.sum(weights[..., n_chi:], axis=-1, keepdims=True)
+            total = kept + discarded
+            norm = (total / xp.where(kept > 0, kept, 1.0)) ** (1 / renorm)
+            norm = xp.where(kept > 0, norm, 1.0)
+            s = s * norm
 
         if "error" in info:
-            info["error"] = xp.sqrt(xp.sum(sabs[..., n_chi:] ** 2, axis=-1))
+            st = sabs[..., n_chi:]
+            stmax = st[..., 0:1]
+            scale = xp.where(stmax > 0, stmax, 1.0)
+            info["error"] = (
+                xp.sqrt(xp.sum((st / scale) ** 2, axis=-1)) * scale[..., 0]
+            )
 
     elif "error" in info:
         # no truncation
@@ -954,14 +964,23 @@ def _compute_number_svals_to_keep_numba(s, cutoff, cutoff_mode):
         else:
             pow = 1
 
-        target = cutoff
         if cutoff_mode in (cutoff_mode_rsum2, cutoff_mode_rsum1):
-            target *= np.sum(s**pow)
+            # work in units of s[0] so squaring cannot over- or underflow
+            scale = s[0] if (s.size > 0 and s[0] > 0.0) else 1.0
+            tot = 0.0
+            for i in range(s.size - 1, -1, -1):
+                s2 = (s[i] / scale) ** pow
+                if not np.isnan(s2):
+                    tot += s2
+            target = cutoff * tot
+        else:
+            scale = 1.0
+            target = cutoff
 
         n_chi = s.size
         ssum = 0.0
         for i in range(s.size - 1, -1, -1):
-            s2 = s[i] ** pow
+            s2 = (s[i] / scale) ** pow
             if not np.isnan(s2):
                 ssum += s2
             if ssum > target:
@@ -980,9 +999,10 @@ def _compute_svals_renorm_factor_numba(s, n_chi, renorm):
     s_tot_lose = 0.0
 
     raise_power = renorm >= 2
+    scale = s[0] if (s.size > 0 and s[0] > 0.0) else 1.0
 
-    for i in range(s.size):
-        s2 = s[i]
+    for i in range(s.size - 1, -1, -1):
+        s2 = s[i] / scale
         if raise_power:
             s2 **= renorm
 
@@ -991,6 +1011,9 @@ def _compute_svals_renorm_factor_numba(s, n_chi, renorm):
                 s_tot_keep += s2
             else:
                 s_tot_lose += s2
+
+    if s_tot_keep <= 0.0:
+        return 1.0
 
     f = (s_tot_keep + s_tot_lose) / s_tot_keep
     if raise_power:
@@ -1025,36 +1048,37 @@ def _trim_and_renorm_svd_result_numba(
     else:
         error = None
 
-    if (cutoff > 0.0) or (renorm > 0):
+    if cutoff > 0.0:
         # need to dynamically truncate
         n_chi = _compute_number_svals_to_keep_numba(sabs, cutoff, cutoff_mode)
-
         if max_bond > 0:
             # bond dimension limited by both cutoff and max_bond
             n_chi = min(n_chi, max_bond)
+    elif max_bond > 0:
+        # only maximum bond specified
+        n_chi = max_bond
+    else:
+        n_chi = s.size
 
-        if n_chi < s.size:
-            # some truncation needed
-            if calc_error:
-                error = np.sqrt(np.sum(sabs[n_chi:] ** 2))
-
-            if renorm > 0:
-                f = _compute_svals_renorm_factor_numba(sabs, n_chi, renorm)
-                s = s[:n_chi] * f
-            else:
-                s = s[:n_chi]
-
-            U = U[:, :n_chi]
-            VH = VH[:n_chi, :]
-
-    elif (max_bond != -1) and (max_bond < s.shape[0]):
-        # some truncation, but only maximum bond specified
+    if n_chi < s.size:
+        # some truncation needed
         if calc_error:
-            error = np.sqrt(np.sum(sabs[max_bond:] ** 2))
+            stmax = sabs[n_chi]
+            scale = stmax if stmax > 0.0 else 1.0
+            err2 = 0.0
+            for i in range(s.size - 1, n_chi - 1, -1):
+                si = sabs[i] / scale
+                err2 += si * si
+            error = np.sqrt(err2) * scale
 
-        U = U[:, :max_bond]
-        s = s[:max_bond]
-        VH = VH[:max_bond, :]
+        if renorm > 0:
+            f = _compute_svals_renorm_factor_numba(sabs, n_chi, renorm)
+            s = s[:n_chi] * f
+        else:
+            s = s[:n_chi]
+
+        U = U[:, :n_chi]
+        VH = VH[:n_chi, :]
 
     s = np.ascontiguousarray(s)
 

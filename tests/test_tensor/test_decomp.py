@@ -198,6 +198,360 @@ def test_trim_singular_vals():
     assert _compute_number_svals_to_keep_numba(s, 5.02, 3) == 1
 
 
+class TestCumulativeCutoff:
+    @pytest.mark.parametrize(
+        "backend", ["numpy", jax_case, tensorflow_case, pytorch_case]
+    )
+    @pytest.mark.parametrize("method", ["svd", "eigh"])
+    @pytest.mark.parametrize(
+        "cutoff_mode, spectrum, cutoff, expected_len",
+        [
+            ("rsum2", [1.0, 1e-4, 1e-6], 1e-10, 2),
+            ("sum2", [10.0, 1e-4, 1e-6], 1e-10, 2),
+            ("rsum2", [10.0, 1e-4, 1e-6], 2e-10, 1),
+            ("sum2", [10.0, 1e-4, 1e-6], 2e-10, 2),
+            ("rsum1", [1.0, 1e-8, 1e-12], 1e-10, 2),
+            ("sum1", [10.0, 1e-8, 1e-12], 1e-10, 2),
+            ("rsum1", [10.0, 1e-8, 1e-12], 2e-9, 1),
+            ("sum1", [10.0, 1e-8, 1e-12], 2e-9, 2),
+        ],
+    )
+    def test_small_cutoff_single_precision(
+        self, backend, method, cutoff_mode, spectrum, cutoff, expected_len
+    ):
+        xp = ar.get_namespace(backend)
+        a = xp.asarray(np.diag(np.array(spectrum, dtype=np.float32)))
+        _, s, _ = array_split(
+            a,
+            method=method,
+            absorb=None,
+            cutoff=cutoff,
+            cutoff_mode=cutoff_mode,
+        )
+        s_np = ar.to_numpy(s)
+        assert s_np.shape == (expected_len,)
+        assert s_np == pytest.approx(
+            np.array(spectrum[:expected_len], dtype=np.float32)
+        )
+
+    @pytest.mark.parametrize(
+        "backend", ["numpy", jax_case, tensorflow_case, pytorch_case]
+    )
+    @pytest.mark.parametrize("cutoff_mode", ["rsum2", "sum2"])
+    def test_tail_accumulation_single_precision(self, backend, cutoff_mode):
+        # each tail weight is 2**-28, well below float32 eps relative to 1.0
+        xp = ar.get_namespace(backend)
+        spectrum = np.array([1.0] + [2.0**-14] * 16, dtype=np.float32)
+        a = xp.asarray(np.diag(spectrum))
+        _, s, _ = array_split(
+            a,
+            method="svd",
+            absorb=None,
+            cutoff=5.5 * 2.0**-28,
+            cutoff_mode=cutoff_mode,
+        )
+        # 5 tail values sum to 5 * 2**-28 < cutoff; 6th crosses it -> keep 12
+        assert ar.to_numpy(s).shape == (12,)
+
+    @pytest.mark.parametrize("dtype", ["float32", "float64"])
+    @pytest.mark.parametrize("cutoff_mode", ["rsum2", "sum2", "rsum1", "sum1"])
+    @pytest.mark.parametrize("renorm", [0, 1, 2])
+    def test_generic_matches_numba(self, dtype, cutoff_mode, renorm):
+        from quimb.tensor.decomp import (
+            _CUTOFF_MODE_MAP,
+            _trim_and_renorm_svd_result,
+            _trim_and_renorm_svd_result_numba,
+        )
+
+        mode = _CUTOFF_MODE_MAP[cutoff_mode]
+        cases = [
+            ([1.0, 1e-4, 1e-6], 1e-10, -1, False),
+            ([1.0, 1e-8, 1e-12], 1e-10, -1, False),
+            ([1.0] + [2.0**-14] * 16, 5.5 * 2.0**-28, -1, False),
+            ([3.0, 2.0, 1.0], 1.0, -1, False),
+            ([3.0, 2.0, 1.0], 100.0, -1, False),
+            ([3.0, 2.0, 1.0], 0.01, 2, False),
+            ([3.0, 2.0, 1.0], 0.0, 2, False),
+            ([3.0, 2.0, 1.0], -1.0, 2, False),
+            ([3.0, 2.0, 0.0], 0.0, -1, False),
+            ([0.0, 0.0, 0.0], 1e-10, -1, False),
+            ([-3.0, 2.0, -1.0], 0.01, 2, True),
+            ([1.0, -1e-4, 1e-6], 1e-10, -1, True),
+        ]
+        if dtype == "float64":
+            cases.append(([1.0, 1e-9, 1e-11], 1e-20, -1, False))
+
+        for spectrum, cutoff, max_bond, use_abs in cases:
+            s = np.array(spectrum, dtype=dtype)
+            eye = np.eye(s.size, dtype=dtype)
+            info = {}
+            _, s_gen, _ = _trim_and_renorm_svd_result(
+                eye,
+                s.copy(),
+                eye,
+                cutoff=cutoff,
+                cutoff_mode=mode,
+                max_bond=max_bond,
+                absorb=None,
+                renorm=renorm,
+                use_abs=use_abs,
+                info=info,
+            )
+            _, s_nb, _, err_nb = _trim_and_renorm_svd_result_numba(
+                eye,
+                s.copy(),
+                eye,
+                cutoff=cutoff,
+                cutoff_mode=mode,
+                max_bond=max_bond,
+                absorb=None,
+                renorm=renorm,
+                use_abs=use_abs,
+                calc_error=True,
+            )
+            assert s_gen.shape == s_nb.shape
+            assert s_gen == pytest.approx(s_nb, rel=1e-6, abs=0.0)
+            assert float(info["error"]) == pytest.approx(
+                float(err_nb), rel=1e-6, abs=0.0
+            )
+
+    @pytest.mark.parametrize(
+        "backend", ["numpy", jax_case, tensorflow_case, pytorch_case]
+    )
+    @pytest.mark.parametrize("cutoff_mode", ["rsum2", "rsum1"])
+    @pytest.mark.parametrize("scale", [1e-20, 1.0, 1e20])
+    def test_relative_extreme_scales(self, backend, cutoff_mode, scale):
+        xp = ar.get_namespace(backend)
+        spectrum = (
+            np.array([1.0, 1e-4, 1e-6], dtype=np.float32)
+            if cutoff_mode == "rsum2"
+            else np.array([1.0, 1e-8, 1e-12], dtype=np.float32)
+        ) * np.float32(scale)
+        a = xp.asarray(np.diag(spectrum))
+        info = {}
+        _, s, _ = array_split(
+            a,
+            method="svd",
+            absorb=None,
+            cutoff=1e-10,
+            cutoff_mode=cutoff_mode,
+            info=info,
+        )
+        assert ar.to_numpy(s).shape == (2,)
+        assert ar.to_numpy(s) == pytest.approx(spectrum[:2], rel=1e-5, abs=0.0)
+        assert float(ar.to_numpy(info["error"])) == pytest.approx(
+            float(spectrum[2]), rel=1e-5, abs=0.0
+        )
+
+    @pytest.mark.parametrize(
+        "backend", ["numpy", jax_case, tensorflow_case, pytorch_case]
+    )
+    @pytest.mark.parametrize("scale", [1e-25, 1.0, 1e25])
+    def test_renorm_and_error_extreme_scales(self, backend, scale):
+        xp = ar.get_namespace(backend)
+        base = np.array([3.0, 2.0, 1.0], dtype=np.float32)
+        spectrum = base * np.float32(scale)
+        a = xp.asarray(np.diag(spectrum))
+        info = {}
+        _, s, _ = array_split(
+            a,
+            method="svd",
+            absorb=None,
+            cutoff=0.0,
+            max_bond=2,
+            renorm=2,
+            info=info,
+        )
+        expected_s = base[:2] * np.sqrt(14.0 / 13.0) * np.float32(scale)
+        assert ar.to_numpy(s) == pytest.approx(expected_s, rel=1e-5, abs=0.0)
+        assert float(ar.to_numpy(info["error"])) == pytest.approx(
+            float(spectrum[2]), rel=1e-5, abs=0.0
+        )
+
+    @pytest.mark.parametrize("backend", ["numpy", jax_case, pytorch_case])
+    @pytest.mark.parametrize("cutoff_mode", ["rsum2", "sum2", "rsum1", "sum1"])
+    def test_eigh_negative_eigenvalues(self, backend, cutoff_mode):
+        xp = ar.get_namespace(backend)
+        spectrum = (
+            np.array([-1.0, 1e-4, -1e-6], dtype=np.float32)
+            if cutoff_mode in ("rsum2", "sum2")
+            else np.array([-1.0, 1e-8, -1e-12], dtype=np.float32)
+        )
+        a = xp.asarray(np.diag(spectrum))
+        _, s, _ = array_split(
+            a,
+            method="eigh",
+            absorb=None,
+            cutoff=1e-10,
+            cutoff_mode=cutoff_mode,
+        )
+        s_np = ar.to_numpy(s)
+        assert s_np.shape == (2,)
+        assert s_np == pytest.approx(spectrum[:2], rel=1e-5, abs=0.0)
+
+    @pytest.mark.parametrize(
+        "backend", ["numpy", jax_case, tensorflow_case, pytorch_case]
+    )
+    @pytest.mark.parametrize("cutoff_mode", ["rsum2", "sum2", "rsum1", "sum1"])
+    @pytest.mark.parametrize("renorm", [True, 1, 2])
+    def test_cumulative_renorm_backends(self, backend, cutoff_mode, renorm):
+        xp = ar.get_namespace(backend)
+        spectrum = np.array([3.0, 2.0, 1.0], dtype=np.float32)
+        a = xp.asarray(np.diag(spectrum))
+        _, s, _ = array_split(
+            a,
+            method="svd",
+            absorb=None,
+            cutoff=0.01,
+            cutoff_mode=cutoff_mode,
+            max_bond=2,
+            renorm=renorm,
+        )
+        power = (
+            (1 if cutoff_mode in ("sum1", "rsum1") else 2)
+            if renorm is True
+            else renorm
+        )
+        s_np = ar.to_numpy(s)
+        assert s_np.shape == (2,)
+        assert s_np.dtype == np.float32
+        assert np.sum(s_np**power) == pytest.approx(
+            np.sum(spectrum**power), rel=1e-5
+        )
+
+    @pytest.mark.parametrize("backend", [jax_case])
+    def test_jax_traced_and_grad_renorm(self, backend):
+        import jax
+        import jax.numpy as jnp
+
+        x = jnp.diag(jnp.array([3.0, 2.0, 1.0], dtype=jnp.float32))
+
+        def split_static(a):
+            info = {}
+            _, s, _ = array_split(
+                a,
+                method="svd",
+                max_bond=2,
+                cutoff=0.0,
+                absorb=None,
+                renorm=2,
+                info=info,
+            )
+            return s, info["error"]
+
+        s, err = jax.jit(split_static)(x)
+        expected_s = np.array([3.0, 2.0], dtype=np.float32) * np.sqrt(
+            14.0 / 13.0
+        )
+        assert ar.to_numpy(s) == pytest.approx(expected_s, rel=1e-5)
+        assert float(err) == pytest.approx(1.0, rel=1e-5)
+
+        sb, errb = jax.jit(jax.vmap(split_static))(jnp.stack([x, 2.0 * x]))
+        assert ar.to_numpy(sb) == pytest.approx(
+            np.stack([expected_s, 2.0 * expected_s]), rel=1e-5
+        )
+        assert ar.to_numpy(errb) == pytest.approx([1.0, 2.0], rel=1e-5)
+
+        grad = jax.jit(jax.grad(lambda a: jnp.sum(split_static(a)[0] ** 2)))(x)
+        assert ar.to_numpy(jnp.diag(grad)) == pytest.approx(
+            [6.0, 4.0, 2.0], rel=1e-5
+        )
+
+    @pytest.mark.parametrize("backend", [pytorch_case])
+    def test_torch_traced_and_grad_renorm(self, backend):
+        import torch
+
+        # eager autograd with dynamic cumulative cutoff and renorm
+        x = torch.diag(
+            torch.tensor([3.0, 2.0, 1.0], dtype=torch.float32)
+        ).requires_grad_(True)
+        _, s, _ = array_split(
+            x,
+            method="svd",
+            cutoff=0.1,
+            cutoff_mode="rsum2",
+            absorb=None,
+            renorm=2,
+        )
+        (s**2).sum().backward()
+        assert x.grad.diag().detach().numpy() == pytest.approx(
+            [6.0, 4.0, 2.0], rel=1e-5
+        )
+
+        # traced func.grad and func.vmap with static max_bond and renorm
+        def split_static(a):
+            info = {}
+            _, s_out, _ = array_split(
+                a,
+                method="svd",
+                max_bond=2,
+                cutoff=0.0,
+                absorb=None,
+                renorm=2,
+                info=info,
+            )
+            return s_out, info["error"]
+
+        x0 = x.detach()
+        grad = torch.func.grad(lambda a: (split_static(a)[0] ** 2).sum())(x0)
+        assert grad.diag().numpy() == pytest.approx([6.0, 4.0, 2.0], rel=1e-5)
+
+        sb, errb = torch.func.vmap(split_static)(torch.stack([x0, 2.0 * x0]))
+        expected_s = np.array([3.0, 2.0], dtype=np.float32) * np.sqrt(
+            14.0 / 13.0
+        )
+        assert sb.numpy() == pytest.approx(
+            np.stack([expected_s, 2.0 * expected_s]), rel=1e-5
+        )
+        assert errb.numpy() == pytest.approx([1.0, 2.0], rel=1e-5)
+
+    @pytest.mark.parametrize(
+        "backend", ["numpy", jax_case, tensorflow_case, pytorch_case]
+    )
+    @pytest.mark.parametrize(
+        "cutoff_mode", ["rel", "abs", "rsum2", "sum2", "rsum1", "sum1"]
+    )
+    @pytest.mark.parametrize("cutoff", [0.0, -1.0])
+    @pytest.mark.parametrize("renorm", [1, 2])
+    def test_nonpositive_cutoff_keeps_exact_zeros_with_renorm(
+        self, backend, cutoff_mode, cutoff, renorm
+    ):
+        xp = ar.get_namespace(backend)
+        spectrum = np.array([3.0, 2.0, 0.0], dtype=np.float32)
+        a = xp.asarray(np.diag(spectrum))
+        _, s, _ = array_split(
+            a,
+            method="svd",
+            absorb=None,
+            cutoff=cutoff,
+            cutoff_mode=cutoff_mode,
+            max_bond=None,
+            renorm=renorm,
+        )
+        s_np = ar.to_numpy(s)
+        assert s_np.shape == (3,)
+        assert s_np == pytest.approx(spectrum, rel=1e-6, abs=0.0)
+
+    @pytest.mark.parametrize(
+        "backend", ["numpy", jax_case, tensorflow_case, pytorch_case]
+    )
+    def test_compress_1d_direct_single_precision(self, backend):
+        import quimb.tensor as qtn
+
+        xp = ar.get_namespace(backend)
+        # two-site state |00> + 1e-4 |11> has singular values [1.0, 1e-4]
+        ket = np.zeros((2, 2), dtype=np.float32)
+        ket[0, 0] = 1.0
+        ket[1, 1] = 1e-4
+        mps = qtn.MatrixProductState.from_dense(ket, [2, 2])
+        mps.apply_to_arrays(xp.asarray)
+
+        mps_c = qtn.tensor_network_1d_compress(
+            mps, method="direct", inplace=False
+        )
+        assert mps_c.max_bond() == 2
+
+
 class TestConjNeeded:
     @pytest.mark.parametrize(
         "backend", ["numpy", jax_case, tensorflow_case, pytorch_case]
