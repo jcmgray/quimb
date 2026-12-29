@@ -340,7 +340,7 @@ class BeliefPropagationCommon:
             # pass tol for local convergence checks
             result = self.iterate(tol=tol)
 
-            if self._diis is not None:
+            if self._diis is not None and self.messages:
                 # extrapolate new guess for messages
                 self.messages = self._diis.update(self.messages)
 

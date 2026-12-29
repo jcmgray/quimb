@@ -1,7 +1,10 @@
-import autoray as ar
+import warnings
+
 import numpy as np
+from autoray import get_namespace
 
 from quimb.tensor import Tensor, TensorNetwork, tensor_contract
+from quimb.tensor.array_ops import isblocksparse
 from quimb.tensor.belief_propagation import (
     RegionGraph,
     combine_local_contractions,
@@ -10,6 +13,66 @@ from quimb.tensor.belief_propagation.bp_common import (
     BeliefPropagationCommon,
     auto_add_indices,
 )
+from quimb.utils import check_opt
+
+
+def _message_inverse(x, cutoff=None):
+    """Invert supported entries, treating forbidden states as zero."""
+    if isblocksparse(x):
+        y = x.copy()
+        y.apply_to_arrays(lambda block: _message_inverse(block, cutoff))
+        return y
+
+    xp = get_namespace(x)
+    if cutoff is None:
+        try:
+            cutoff = 100 * xp.finfo(x.dtype).eps
+        except (ImportError, TypeError, ValueError):
+            # lazy arrays may have no concrete dtype
+            cutoff = 100 * np.finfo(float).eps
+
+    # mask before division too, since both branches of where are evaluated
+    keep = xp.abs(x) > cutoff
+    return xp.where(keep, 1 / xp.where(keep, x, 1.0), 0.0)
+
+
+def _region_key(region):
+    """Order regions by size, breaking ties independently of string hashes."""
+    tids = sorted(x for x in region if isinstance(x, int))
+    inds = sorted(x for x in region if not isinstance(x, int))
+    return len(region), tids, inds
+
+
+def _get_message_inds(tn, rg):
+    """Find the minimal indices of each message, smallest children first."""
+    inds = {}
+    consumers = {}
+    for child in sorted(rg.regions, key=_region_key):
+        for parent in sorted(rg.get_parents(child), key=_region_key):
+            pair = parent, child
+            factors, mul, div = rg.get_message_parts(pair)
+            # seed each message with the child indices on its own factors
+            inds[pair] = {
+                ix
+                for tid in factors
+                if isinstance(tid, int)
+                for ix in tn.tensor_map[tid].inds
+                if ix in child
+            }
+            for dep in mul | div:
+                consumers.setdefault(dep, []).append(pair)
+
+    # incoming messages can supply further indices, even around cycles
+    # propagate each (pair, index) only once, until no message grows
+    pending = [(pair, ix) for pair, ixs in inds.items() for ix in ixs]
+    while pending:
+        pair, ix = pending.pop()
+        for dest in consumers.get(pair, ()):
+            if ix in dest[1] and ix not in inds[dest]:
+                inds[dest].add(ix)
+                pending.append((dest, ix))
+
+    return {pair: tuple(sorted(ixs)) for pair, ixs in inds.items()}
 
 
 class HD1GBP(BeliefPropagationCommon):
@@ -24,16 +87,30 @@ class HD1GBP(BeliefPropagationCommon):
         region. With ``autocomplete=False``, each region must also include
         all indices of its tids.
     messages : dict or callable, optional
-        Initial message tensors keyed by (parent, child), or a function
-        taking a message shape and returning an array.
+        Initial tensors keyed by (parent, child), with the indices of
+        the corresponding update in any order. Missing messages are
+        filled in place with normalized uniform tensors. Unknown keys
+        trigger a warning and are ignored. Alternatively, supply a function
+        called once per message at construction with its final shape,
+        returning an array in sorted index order. For block-sparse arrays,
+        supply all messages with their symmetry information.
     autocomplete : bool, optional
         Add each tensor's indices and all nonempty region intersections.
         If disabled, provide a connected, balanced set of regions for each
         tid and index.
     autoprune : bool, optional
         Remove zero-count regions whose ancestors already enforce agreement.
-    damping : float, optional
-        The damping factor to use for the messages.
+    damping : float or callable, optional
+        Mix message arrays as ``damping * old + (1 - damping) * new``,
+        defaulting to 1/2, or supply a function of ``(old, new)``.
+    update : {'sequential'}, optional
+        Update smaller children first. Denominators use fresh, undamped
+        messages and numerators use the previous sweep's messages.
+    cutoff : float, optional
+        Treat denominator entries of absolute value at or below this
+        threshold as forbidden states, setting their inverse to zero.
+        Defaults to 100 times the machine epsilon of each message dtype.
+        Set to zero to exclude only exact zeros.
     optimize : str, optional
         The contraction path optimization strategy to use.
     """
@@ -47,12 +124,19 @@ class HD1GBP(BeliefPropagationCommon):
         autocomplete=True,
         autoprune=True,
         damping=1 / 2,
+        update="sequential",
+        cutoff=None,
         optimize="auto-hq",
         **kwargs,
     ):
+        check_opt("update", update, ("sequential",))
+        if cutoff is not None and cutoff < 0:
+            raise ValueError("cutoff must be nonnegative.")
+        self.cutoff = cutoff
         super().__init__(
             tn,
             damping=damping,
+            update=update,
             **kwargs,
         )
 
@@ -83,14 +167,40 @@ class HD1GBP(BeliefPropagationCommon):
                 )
 
         if callable(messages):
-            self._message_init_function = messages
+            init = messages
             self.messages = {}
-        elif messages is not None:
-            self._message_init_function = None
-            self.messages = messages
         else:
-            self._message_init_function = None
-            self.messages = {}
+            self.messages = {} if messages is None else messages
+            xp = self.tn.get_namespace()
+
+            def init(shape):
+                return self._normalize_fn(xp.ones(shape))
+
+        self._message_inds = _get_message_inds(self.tn, self.rg)
+        unknown = self.messages.keys() - self._message_inds.keys()
+        if unknown:
+            warnings.warn(
+                f"Unknown message keys will be ignored: {unknown}",
+                stacklevel=2,
+            )
+        sizes = self.tn.ind_sizes()
+        for pair, inds in self._message_inds.items():
+            shape = tuple(sizes[ix] for ix in inds)
+            if pair in self.messages:
+                m = self.messages[pair]
+                if m.inds != inds:
+                    m = m.transpose(*inds)
+            else:
+                m = Tensor(init(shape), inds=inds)
+            if m.shape != shape:
+                raise ValueError(
+                    f"Expected shape {shape} for message {pair}, got {m.shape}."
+                )
+            self.messages[pair] = m
+
+        if unknown:
+            # keep unrelated entries out of DIIS without deleting caller data
+            self.messages = {p: self.messages[p] for p in self._message_inds}
 
         self.new_messages = {}
         self.contract_opts = {
@@ -102,35 +212,15 @@ class HD1GBP(BeliefPropagationCommon):
         """Get all message tensors needed to compute the message from
         ``source`` to ``target``.
         """
-        # get the nodes and edge keys for the message
-        r_a_without_b, pairs_mul, pairs_div = self.rg.get_message_parts(
-            (source, target)
-        )
-
-        ts = []
-        # first add factors not in target region
-        for x in r_a_without_b:
-            if isinstance(x, int):
-                ts.append(self.tn.tensor_map[x])
-
-        # then messages only appearing in source belief
-        for pair in pairs_mul:
-            try:
-                ts.append(self.messages[pair])
-            except KeyError:
-                pass
-
-        # then messages only appearing in target belief
-        # note we use the *new* messages here, as per GBP stability
-        for pair in pairs_div:
-            try:
-                ts.append(1 / self.new_messages[pair])
-            except KeyError:
-                try:
-                    ts.append(1 / self.messages[pair])
-                except KeyError:
-                    pass
-
+        factors, mul, div = self.rg.get_message_parts((source, target))
+        ts = [
+            self.tn.tensor_map[tid] for tid in factors if isinstance(tid, int)
+        ]
+        ts.extend(self.messages[pair] for pair in mul)
+        # denominators use the undamped updates from the current sweep
+        for pair in div:
+            m = self.new_messages.get(pair, self.messages[pair])
+            ts.append(Tensor(_message_inverse(m.data, self.cutoff), m.inds))
         return ts
 
     def compute_message(
@@ -155,21 +245,14 @@ class HD1GBP(BeliefPropagationCommon):
         ts = self.get_message_tensors(source, target)
 
         if ts:
-            # can only output indices which are present
-            output_inds = sorted(
-                {ind for t in ts for ind in t.inds}.intersection(target)
-            )
-            # perform the message contraction!
             m = tensor_contract(
                 *ts,
-                output_inds=output_inds,
+                output_inds=self._message_inds[source, target],
                 preserve_tensor=True,
                 **contract_opts,
             )
         else:
-            # output uniform distribution
-            data = ar.do("ones", (), like=self.tn._get_any_tensor().data)
-            m = Tensor(data=data)
+            m = Tensor(self.tn.get_namespace().ones(()))
 
         # normalize
         m.modify(apply=self._normalize_fn)
@@ -178,86 +261,43 @@ class HD1GBP(BeliefPropagationCommon):
 
     def iterate(self, tol=5e-6):
         max_mdiff = 0.0
-
-        ncheck = 0
         nconv = 0
 
-        # compute messages into smaller regions first
-        for child in sorted(self.rg.regions, key=len):
-            for parent in self.rg.get_parents(child):
-                # contract the message!
-                m = self.compute_message(parent, child)
+        # smaller children first so their updates are ready for denominators
+        for pair in self._message_inds:
+            m = self.compute_message(*pair)
+            self.new_messages[pair] = m
+            mdiff = self._distance_fn(self.messages[pair].data, m.data)
+            max_mdiff = max(mdiff, max_mdiff)
+            if mdiff < tol:
+                nconv += 1
 
-                if self._message_init_function is not None:
-                    # the messages change size during the first few iterations
-                    # so we perform a delayed initialization upon seeing
-                    # each fresh shape
-                    mprev = self.new_messages.get((parent, child), None)
-                    if (mprev is None) or (mprev.shape != m.shape):
-                        m.modify(data=self._message_init_function(m.shape))
-
-                # immediately update the new messages for stability in GBP
-                # (they are used in the 'denominator' of higher messages)
-                self.new_messages[parent, child] = m
-
-                # check for convergence
-                try:
-                    m_old = self.messages[parent, child]
-                    # XXX: need to handle index alignment here to compare
-                    # using _distance_fn:
-                    # mdiff = self._distance_fn(m_old.data, m.data)
-                    mdiff = (m_old - m).norm()
-                except KeyError:
-                    mdiff = 1.0
-                max_mdiff = max(mdiff, max_mdiff)
-
-                ncheck += 1
-                if mdiff < tol:
-                    nconv += 1
-
-        # damped update of messages
-        #     note that the raw, undamped `new_messages` are used in the
-        #     denominator of the message computations, and so kept 'as is'
-        for pair in self.new_messages:
-            if pair not in self.messages:
-                # no old message yet
-                self.messages[pair] = self.new_messages[pair]
-            else:
-                self.messages[pair] = self._damping_fn(
-                    self.messages[pair],
-                    self.new_messages[pair],
-                )
-
-        # self.new_messages.clear()
+        # delay damping so all numerators use the previous sweep's messages
+        for pair, m in self.new_messages.items():
+            m.modify(data=self._damping_fn(self.messages[pair].data, m.data))
+            self.messages[pair] = m
+        self.new_messages.clear()
 
         return {
             "nconv": nconv,
-            "ncheck": ncheck,
+            "ncheck": len(self._message_inds),
             "max_mdiff": max_mdiff,
         }
 
     def get_belief_tensors(self, region):
         """Get the (uncontracted) tensors for the belief of ``region``."""
-        ts = []
-
-        # add factors
-        for x in region:
-            if isinstance(x, int):
-                ts.append(self.tn.tensor_map[x])
-
-        # add messages
-        for pair in self.rg.get_coparent_pairs(region):
-            try:
-                ts.append(self.messages[pair])
-            except KeyError:
-                pass
-
+        ts = [
+            self.tn.tensor_map[tid] for tid in region if isinstance(tid, int)
+        ]
+        ts.extend(self.messages[p] for p in self.rg.get_coparent_pairs(region))
         return ts
 
     def contract(
         self,
         strip_exponent=False,
         check_zero=True,
+        *,
+        optimize=None,
         **kwargs,
     ):
         """Contract this tensor network via GBP using the current messages.
@@ -267,6 +307,12 @@ class HD1GBP(BeliefPropagationCommon):
         strip_exponent : bool, optional
             Whether to strip the exponent from the final result. If ``True``
             then the returned result is ``(mantissa, exponent)``.
+        check_zero : bool, optional
+            Check for zero local contractions.
+        optimize : str or PathOptimizer, optional
+            Override the contraction optimizer for this call only.
+        kwargs
+            Additional options for ``combine_local_contractions``.
 
         Returns
         -------
@@ -274,6 +320,9 @@ class HD1GBP(BeliefPropagationCommon):
             The combined value, or the mantissa and exponent separately.
         """
         zvals = []
+        contract_opts = self.contract_opts
+        if optimize is not None:
+            contract_opts = {**contract_opts, "optimize": optimize}
 
         for r in self.rg.regions:
             c = self.rg.get_count(r)
@@ -282,7 +331,7 @@ class HD1GBP(BeliefPropagationCommon):
                 continue
             ts = self.get_belief_tensors(r)
             if ts:
-                zr = tensor_contract(*ts, output_inds=(), **self.contract_opts)
+                zr = tensor_contract(*ts, output_inds=(), **contract_opts)
                 zvals.append((zr, c))
 
         return combine_local_contractions(

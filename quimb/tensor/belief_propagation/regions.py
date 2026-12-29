@@ -109,7 +109,7 @@ class RegionGraph:
         """Get all regions that intersect with the given region."""
         region = frozenset(region)
 
-        if self.base_nodes:
+        if not self.base_nodes.isdisjoint(region):
             # all regions are overlapping
             return {
                 other_region
@@ -120,7 +120,7 @@ class RegionGraph:
             return {
                 other_region
                 for node in region
-                for other_region in self.lookup[node]
+                for other_region in self.lookup.get(node, ())
                 if other_region != region
             }
 
@@ -139,6 +139,8 @@ class RegionGraph:
             return
 
         # populate data structures
+        if self.base_nodes:
+            self.base_nodes &= region
         self.parents[region] = set()
         self.children[region] = set()
         for node in region:
@@ -182,6 +184,8 @@ class RegionGraph:
         # remove from lookup
         for node in region:
             self.lookup[node].remove(region)
+            if not self.lookup[node]:
+                del self.lookup[node]
 
         # reconnect only immediate parents and children, since another
         # path between them may still exist
@@ -379,8 +383,6 @@ class RegionGraph:
             Also require the regions containing each node to be connected.
         """
         for regions in self.lookup.values():
-            if not regions:
-                continue
             if sum(map(self.get_count, regions)) != 1:
                 return False
             if check_connected and not self._is_connected(regions):
@@ -474,45 +476,14 @@ class RegionGraph:
         )
 
 
-def trie_add(trie, region):
-    """Add a region to a trie data structure. This will create a nested
-    dictionary structure where each node in the region corresponds to a
-    key in the dictionary. The final leaf node will have a special key
-    "__leaf__" that contains the original region.
-    """
-    try:
-        canonical_ordered = sorted(region)
-    except TypeError:
-        canonical_ordered = sorted(region, key=repr)
-
-    t = trie
-    for node in canonical_ordered:
-        t = t.setdefault(node, {})
-    t["__leaf__"] = region
-
-
-def trie_gen_subsets(trie, region):
-    """Given a trie of regions, lazily generate all strict subsets
-    (descendants) of the given region.
-    """
-    regionset = set(region)
-    queue = [trie]
-    while queue:
-        t = queue.pop()
-        rsub = t.get("__leaf__", None)
-        if rsub is not None and rsub != region:
-            yield rsub
-        queue.extend(t for node, t in t.items() if node in regionset)
-
-
 def gen_region_counts(regions, autocomplete=True, autoprune=True):
-    """Generate regions and their counts using a trie to find subsets
-    without constructing the full region graph.
+    """Generate regions and their counts, largest first, without constructing
+    the full region graph.
 
     Parameters
     ----------
     regions : Iterable[Sequence[Hashable]]
-        Generating regions.
+        Generating regions. Empty regions are ignored.
     autocomplete : bool, optional
         Add all nonempty intersections of the generating regions.
     autoprune : bool, optional
@@ -527,39 +498,43 @@ def gen_region_counts(regions, autocomplete=True, autoprune=True):
         The count of the region, which is the correct weighting to apply when
         summing over all regions to avoid overcounting.
     """
-    # remove redundant nodes that appear in all regions
-    # (we just re-add these when yielding)
-    regions = tuple(map(frozenset, regions))
+    regions = filter(None, map(frozenset, regions))
+    counts = {}
+    # map each node to the regions containing it
+    lookup = {}
 
-    if not regions:
-        return
-
-    base_region = frozenset.intersection(*regions)
-    if base_region:
-        regions = tuple(r - base_region for r in regions)
-
-    counts = dict.fromkeys(regions, 0)
     if autocomplete:
-        # after stripping the common nodes, the intersection of all the
-        # regions is represented by the empty set
-        if base_region:
-            counts[frozenset()] = 0
-        for r in _gen_intersections(regions):
-            counts[r] = 0
+        for r in regions:
+            # adding r subtracts its overlap with every term counted so far
+            delta = {r: 1}
+            for s in set().union(*(lookup.get(x, ()) for x in r)):
+                rs = r & s
+                delta[rs] = delta.get(rs, 0) - counts[s]
 
-    trie = {}
-    for r in counts:
-        trie_add(trie, r)
+            # apply the inclusion-exclusion corrections together
+            for s, change in delta.items():
+                c = counts.get(s, 0) + change
+                if c == 0 and autoprune:
+                    if s in counts:
+                        del counts[s]
+                        for x in s:
+                            lookup[x].remove(s)
+                else:
+                    if s not in counts:
+                        for x in s:
+                            lookup.setdefault(x, set()).add(s)
+                    counts[s] = c
 
-    # by ordering by size, we ensure visiting all ancestors first
-    for ri in sorted(counts, key=len, reverse=True):
-        # finalize current level (1 - count of all ancestors)
-        ci = 1 - counts[ri]
-        if ci == 0 and autoprune:
-            # redundant node, contributes no more
-            continue
-
-        yield ri | base_region, ci
-
-        for rj in trie_gen_subsets(trie, ri):
-            counts[rj] += ci
+        for r in sorted(counts, key=len, reverse=True):
+            yield r, counts[r]
+    else:
+        for r in sorted(dict.fromkeys(regions), key=len, reverse=True):
+            # every superset of r must contain any one of its nodes
+            near = lookup.get(next(iter(r)), ())
+            c = 1 - sum(counts[s] for s in near if r < s)
+            if c:
+                counts[r] = c
+                for x in r:
+                    lookup.setdefault(x, []).append(r)
+            if c or not autoprune:
+                yield r, c
