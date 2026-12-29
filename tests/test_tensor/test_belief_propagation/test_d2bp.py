@@ -119,6 +119,33 @@ def test_sample(dtype):
     assert ptotal > nrepeat * 2**-peps.nsites
 
 
+@pytest.mark.parametrize("phys_dim", [2, 3])
+@pytest.mark.parametrize("diis", [False, True])
+@pytest.mark.parametrize("supply_messages", [False, True])
+def test_sample_tree_exact_probability(phys_dim, diis, supply_messages):
+    # a long enough chain that some messages are far from each sampled site
+    psi = qtn.MPS_rand_state(10, 4, phys_dim=phys_dim, seed=42)
+    messages = None
+    if supply_messages:
+        messages = qbp.converge_d2bp(psi, tol=1e-10).messages
+        original = {k: (m, m.copy()) for k, m in messages.items()}
+
+    for seed in range(3):
+        config, psi_config, omega = qbp.sample_d2bp(
+            psi, messages=messages, tol=1e-10, diis=diis, seed=seed
+        )
+        assert set(config) == set(psi.site_inds)
+        # BP is exact on a tree
+        p_exact = abs(psi_config.contract()) ** 2 / (psi.H @ psi)
+        assert omega == pytest.approx(p_exact, rel=1e-6)
+
+    if supply_messages:
+        assert messages.keys() == original.keys()
+        for k, (m, m_copy) in original.items():
+            assert messages[k] is m
+            assert m == pytest.approx(m_copy, rel=0, abs=0)
+
+
 @pytest.mark.parametrize("dtype", ["float64", "complex128"])
 def test_loop_series_expansion_order0_matches_partial_trace(dtype):
     # see gh-380
