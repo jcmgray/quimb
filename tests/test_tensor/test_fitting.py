@@ -121,22 +121,22 @@ def test_distance_contract_structured_with_exponents(method, normalized):
 @pytest.mark.parametrize(
     "opts",
     [
-        dict(method="als", dense_solve=False),
-        dict(method="als", dense_solve=False, solver="lgmres"),
-        dict(
-            method="als",
-            dense_solve=True,
-            enforce_pos=False,
-            solver_dense="lstsq",
-        ),
-        dict(method="als", dense_solve=True, enforce_pos=True),
-        dict(method="tree"),
+        {"method": "als", "dense_solve": False},
+        {"method": "als", "dense_solve": False, "solver": "lgmres"},
+        {
+            "method": "als",
+            "dense_solve": True,
+            "enforce_pos": False,
+            "solver_dense": "lstsq",
+        },
+        {"method": "als", "dense_solve": True, "enforce_pos": True},
+        {"method": "tree"},
         pytest.param(
-            dict(method="autodiff", distance_method="dense"),
+            {"method": "autodiff", "distance_method": "dense"},
             marks=requires_autograd,
         ),
         pytest.param(
-            dict(method="autodiff", distance_method="overlap"),
+            {"method": "autodiff", "distance_method": "overlap"},
             marks=requires_autograd,
         ),
     ],
@@ -153,21 +153,21 @@ def test_fit_mps(opts, dtype):
 @pytest.mark.parametrize(
     "opts",
     [
-        dict(method="als", dense_solve=False),
-        dict(method="als", dense_solve=False, solver="lgmres"),
-        dict(
-            method="als",
-            dense_solve=True,
-            enforce_pos=False,
-            solver_dense="lstsq",
-        ),
-        dict(method="als", dense_solve=True, enforce_pos=True),
+        {"method": "als", "dense_solve": False},
+        {"method": "als", "dense_solve": False, "solver": "lgmres"},
+        {
+            "method": "als",
+            "dense_solve": True,
+            "enforce_pos": False,
+            "solver_dense": "lstsq",
+        },
+        {"method": "als", "dense_solve": True, "enforce_pos": True},
         pytest.param(
-            dict(method="autodiff", distance_method="dense"),
+            {"method": "autodiff", "distance_method": "dense"},
             marks=requires_autograd,
         ),
         pytest.param(
-            dict(method="autodiff", distance_method="overlap"),
+            {"method": "autodiff", "distance_method": "overlap"},
             marks=requires_autograd,
         ),
     ],
@@ -184,22 +184,22 @@ def test_fit_rand_reg(opts, dtype):
 @pytest.mark.parametrize(
     "opts",
     [
-        dict(method="als", dense_solve=False),
-        dict(method="als", dense_solve=False, solver="lgmres"),
-        dict(
-            method="als",
-            dense_solve=True,
-            enforce_pos=False,
-            solver_dense="lstsq",
-        ),
-        dict(method="als", dense_solve=True, enforce_pos=True),
-        dict(method="tree"),
+        {"method": "als", "dense_solve": False},
+        {"method": "als", "dense_solve": False, "solver": "lgmres"},
+        {
+            "method": "als",
+            "dense_solve": True,
+            "enforce_pos": False,
+            "solver_dense": "lstsq",
+        },
+        {"method": "als", "dense_solve": True, "enforce_pos": True},
+        {"method": "tree"},
         pytest.param(
-            dict(method="autodiff", distance_method="dense"),
+            {"method": "autodiff", "distance_method": "dense"},
             marks=requires_autograd,
         ),
         pytest.param(
-            dict(method="autodiff", distance_method="overlap"),
+            {"method": "autodiff", "distance_method": "overlap"},
             marks=requires_autograd,
         ),
     ],

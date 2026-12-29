@@ -280,24 +280,24 @@ description = "Serve the documentation locally."
 
 [tool.pixi.feature.docs.tasks.lint]
 cmd = """
-    ruff check --select I &&
+    ruff check --select I,C408 &&
     ruff format --check
 """
 cwd = "."
-description = "Check code formatting and imports with ruff."
+description = "Check imports, collection literals and formatting with Ruff."
 
 [tool.pixi.feature.docs.tasks.format]
+# Ruff marks C408 fixes as unsafe because they can drop comments.
 cmd = """
-    ruff check --select I --fix &&
+    ruff check --select I,C408 --fix --unsafe-fixes &&
     ruff format
 """
 cwd = "."
-description = "Apply code formatting and fix imports with ruff."
+description = "Fix imports and collection literals, then format with Ruff."
 
 [tool.pixi.feature.docs.tasks.format-all]
+depends-on = ["format"]
 cmd = """
-    ruff check --select I --fix &&
-    ruff format &&
     git ls-files -z "*.ipynb" | xargs -0 squeaky
 """
 cwd = "."

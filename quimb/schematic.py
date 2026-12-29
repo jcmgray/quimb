@@ -1686,7 +1686,7 @@ class Drawing:
         yimin = float("inf")
         yimax = float("-inf")
 
-        style = dict(color=color, alpha=alpha, zorder=zorder)
+        style = {"color": color, "alpha": alpha, "zorder": zorder}
 
         for xi in range(gxmin - 1, gxmax + 2):
             if xmin <= xi <= xmax:
@@ -1752,7 +1752,7 @@ class Drawing:
         margin=0.5,
         ticklabels=True,
     ):
-        style = dict(color=color, alpha=alpha, zorder_delta=zorder_delta)
+        style = {"color": color, "alpha": alpha, "zorder_delta": zorder_delta}
 
         if self._3d_xmin is None:
             warnings.warn(

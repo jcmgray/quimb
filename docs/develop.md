@@ -85,13 +85,17 @@ The tests can also be run with pre-spawned mpi workers using the command
 
 ## Formatting the Code
 
-`quimb` uses [`ruff`](https://docs.astral.sh/ruff/) to format imports and code
-style. Use the predefined pixi tasks rather than running the tools directly:
+Use the Pixi tasks to check and fix import order, collection literals and
+formatting with [Ruff](https://docs.astral.sh/ruff/).
 
 ```bash
 pixi run lint
 pixi run format
 ```
+
+The `format` task applies Ruff's `C408` fixes, such as replacing
+`dict(a=1)` with `{"a": 1}`. Review comments inside rewritten calls
+because Ruff can drop them.
 
 The `format-all` task also runs notebook cleanup with `squeaky`:
 

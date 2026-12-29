@@ -267,7 +267,7 @@ def test_parametrized_circuit(backend):
         psi0,
         loss,
         tags="U3",
-        loss_constants=dict(target=T_gs),
+        loss_constants={"target": T_gs},
         autodiff_backend=backend,
         loss_target=-0.99,
     )
@@ -461,7 +461,7 @@ def test_optimize_circuit_directly(backend, simplify):
 
     assert loss(circ, H) > -0.74
     tnopt = qtn.TNOptimizer(
-        circ, loss, loss_constants=dict(H=H), autodiff_backend=backend
+        circ, loss, loss_constants={"H": H}, autodiff_backend=backend
     )
     circ_opt = tnopt.optimize(10)
     assert circ_opt is not circ
@@ -490,7 +490,7 @@ def test_optimize_named_param_circuit_directly(backend):
     tnopt = qtn.TNOptimizer(
         circ,
         loss,
-        loss_constants=dict(target=target),
+        loss_constants={"target": target},
         autodiff_backend=backend,
     )
     circ_opt = tnopt.optimize(20)

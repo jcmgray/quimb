@@ -252,7 +252,7 @@ class DirectTNSampler:
                 optimize=self.get_optimize(),
                 output_inds=output_inds,
                 cutoff=0.0,
-                compress_opts=dict(absorb="both"),
+                compress_opts={"absorb": "both"},
             )
 
     def sample(self):
