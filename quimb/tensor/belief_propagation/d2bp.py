@@ -2160,7 +2160,7 @@ def sample_d2bp(
         Which indices to sample.
     messages : dict[(str, int), array_like], optional
         The initial messages to use, effectively defaults to all ones if not
-        specified.
+        specified. The supplied dict is not modified.
     max_iterations : int, optional
         The maximum number of iterations to perform, per marginal.
     tol : float, optional
@@ -2226,6 +2226,8 @@ def sample_d2bp(
     omega = 1.0
 
     tn = tn.copy()
+    # copy since D2BP updates the messages inplace
+    messages = {} if messages is None else dict(messages)
     bp = D2BP(
         tn,
         messages=messages,
@@ -2266,7 +2268,7 @@ def sample_d2bp(
             p = p**bias
             p /= np.sum(p)
 
-        v = rng.choice([0, 1], p=p)
+        v = rng.choice(p.size, p=p)
         config[ix] = v
         del marginals[ix]
 
@@ -2278,9 +2280,10 @@ def sample_d2bp(
             pbar.update(1)
             pbar.set_description(f"{ix}->{v}", refresh=False)
 
+        # reuse messages, since only those near `ix` are marked for update
         bp = D2BP(
             tn,
-            messages=messages,
+            messages=bp.messages,
             optimize=optimize,
             damping=damping,
             update=update,

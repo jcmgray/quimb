@@ -38,6 +38,7 @@ Release notes for `quimb`.
 - [`D1BP.contract_loop_series_expansion`](#D1BP.contract_loop_series_expansion): the multi-excitation correction no longer discards the imaginary part of the free energy for complex networks.
 - [`HD1BP.contract_gloop_expand`](#HD1BP.contract_gloop_expand): fix wrong values from leaving out single tensor regions, and NaNs for networks with negative message overlaps. Results now match [`D1BP.contract_gloop_expand`](#D1BP.contract_gloop_expand) on standard networks.
 - ``normalize_message_pairs`` in ``D1BP``, ``D2BP``, ``L1BP`` and ``L2BP`` now gives both messages the same norm when they are complex.
+- [`sample_d2bp`](#sample_d2bp): fix wrong marginals and probabilities when ``messages`` is not supplied. It now supports any physical dimension, and no longer modifies a ``messages`` dict passed in.
 
 ## v1.16.0 (2026-11-09)
 
