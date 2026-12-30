@@ -12,6 +12,7 @@ from .bp_common import (
     combine_local_contractions,
     create_lazy_community_edge_map,
     normalize_message_pair,
+    update_max_mdiff,
 )
 
 
@@ -259,17 +260,23 @@ class L2BP(BeliefPropagationCommon):
             if tol == 0.0:
                 # skip redundant distance (e.g. for traced arrays)
                 self.sweeper.touch(self.touch_map[key])
+                if self.damping:
+                    # not yet at its new value
+                    self.sweeper.touch((key,))
             else:
                 # measure change before damping
                 mdiff = self._distance_fn(data, tm.data)
 
-                if mdiff > tol:
-                    # mark touching messages for update
-                    self.sweeper.touch(self.touch_map[key])
-                else:
+                if mdiff <= tol:
                     nconv += 1
+                else:
+                    # mark touching messages for update, also if nan
+                    self.sweeper.touch(self.touch_map[key])
+                    if self.damping or math.isnan(mdiff):
+                        # recheck this message, as nothing else may mark it
+                        self.sweeper.touch((key,))
 
-                max_mdiff = max(max_mdiff, mdiff)
+                max_mdiff = update_max_mdiff(max_mdiff, mdiff)
 
             if self.damping:
                 data = self._damping_fn(data, tm.data)

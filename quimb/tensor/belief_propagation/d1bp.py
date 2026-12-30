@@ -10,6 +10,7 @@ simple investigations.
 """
 
 import itertools
+import math
 
 import autoray as ar
 
@@ -23,6 +24,7 @@ from .bp_common import (
     normalize_message_pair,
     parse_gloops_edge_induced,
     process_loop_series_expansion_weights,
+    update_max_mdiff,
 )
 from .hd1bp import (
     compute_all_tensor_messages_tree,
@@ -193,7 +195,8 @@ class D1BP(BeliefPropagationCommon):
 
         ncheck = 0
         nconv = 0
-        max_mdiff = -1.0
+        # nan prevents convergence based on skipped distance checks
+        max_mdiff = float("nan") if tol == 0.0 else -1.0
 
         def _compute_ms(tid):
             nonlocal ncheck
@@ -218,19 +221,30 @@ class D1BP(BeliefPropagationCommon):
 
             old_m = self.messages[key]
 
-            # measure change before damping
-            mdiff = self._distance_fn(old_m, new_m)
+            if tol == 0.0:
+                # skip redundant distance (e.g. for traced arrays)
+                self.sweeper.touch((key[1],))
+                if self.damping:
+                    # not yet at its new value
+                    self.sweeper.touch((self.key_pairs[key][1],))
+            else:
+                # measure change before damping
+                mdiff = self._distance_fn(old_m, new_m)
+
+                if mdiff <= tol:
+                    nconv += 1
+                else:
+                    # update messages from the destination tensor, also if nan
+                    self.sweeper.touch((key[1],))
+                    if self.damping or math.isnan(mdiff):
+                        # recheck the source, as nothing else may mark it
+                        self.sweeper.touch((self.key_pairs[key][1],))
+
+                max_mdiff = update_max_mdiff(max_mdiff, mdiff)
 
             if self.damping:
                 new_m = self._damping_fn(old_m, new_m)
 
-            if mdiff > tol:
-                # update messages from the destination tensor
-                self.sweeper.touch((key[1],))
-            else:
-                nconv += 1
-
-            max_mdiff = max(max_mdiff, mdiff)
             self.messages[key] = new_m
 
         if self.update == "sequential":

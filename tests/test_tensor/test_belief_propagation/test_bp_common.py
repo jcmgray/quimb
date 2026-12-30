@@ -1,3 +1,6 @@
+import itertools
+
+import autoray as ar
 import numpy as np
 import pytest
 
@@ -6,7 +9,10 @@ import quimb.tensor.belief_propagation as qbp
 from quimb.tensor.belief_propagation.bp_common import (
     create_lazy_community_edge_map,
     normalize_message_pair,
+    update_max_mdiff,
 )
+
+from .. import found_jax
 
 
 class TestLazyCommunityEdgeMap:
@@ -160,3 +166,158 @@ class TestNormalizeMessagePairs:
             if cls == "D2BP":
                 mi, mj = mi.reshape(-1), mj.reshape(-1)
             assert mi @ mj == pytest.approx(1.0)
+
+
+class TestDamping:
+    @pytest.mark.parametrize("update", ["sequential", "parallel"])
+    @pytest.mark.parametrize("cls", ["D1BP", "D2BP", "L1BP", "L2BP"])
+    def test_tree_reaches_fixed_point(self, cls, update):
+        tn = qtn.TN_from_edges_rand(
+            qtn.edges_1d_chain(6), 2, seed=42, dist="uniform"
+        )
+        bp = getattr(qbp, cls)(tn, damping=0.3, update=update)
+        bp.run(max_iterations=200, tol=1e-8)
+        assert bp.converged
+        # nothing is pending, so this rechecks every message
+        assert bp.iterate(tol=1e-8)["max_mdiff"] < 1e-7
+
+    @pytest.mark.parametrize("update", ["sequential", "parallel"])
+    @pytest.mark.parametrize("cls", ["D1BP", "D2BP"])
+    def test_restart_reaches_fixed_point(self, cls, update):
+        tn = qtn.TN_from_edges_rand(
+            qtn.edges_1d_chain(6), 2, seed=42, dist="uniform"
+        )
+        bp = getattr(qbp, cls)(tn)
+        bp.run(tol=1e-12)
+        # only messages moving away from the changed tensor are out of date
+        t = tn.tensor_map[0]
+        t.modify(data=t.data**3)
+        bp = getattr(qbp, cls)(
+            tn, messages=dict(bp.messages), damping=0.3, update=update
+        )
+        bp.run(max_iterations=200, tol=1e-8)
+        assert bp.converged
+        assert bp.iterate(tol=1e-8)["max_mdiff"] < 1e-7
+
+    @pytest.mark.parametrize("cls", ["D1BP", "D2BP", "L1BP", "L2BP"])
+    def test_zero_tol_updates_every_message(self, cls):
+        tn = qtn.TN_from_edges_rand(
+            qtn.edges_1d_chain(6), 2, seed=42, dist="uniform"
+        )
+        bp = getattr(qbp, cls)(tn, damping=0.3, update="parallel")
+        bp.run(max_iterations=60, tol=0.0)
+        bp.sweeper.touched.clear()
+        assert bp.iterate(tol=1e-8)["max_mdiff"] < 1e-8
+
+
+class TestNanDistance:
+    def test_update_max_mdiff(self):
+        nan = float("nan")
+        assert update_max_mdiff(0.1, 0.2) == 0.2
+        assert update_max_mdiff(0.2, 0.1) == 0.2
+        for a, b in [(nan, 0.1), (0.1, nan), (nan, nan)]:
+            assert np.isnan(update_max_mdiff(a, b))
+
+    # the position in the chain matters, as messages flow outwards from it
+    @pytest.mark.parametrize("tree,tid", [(False, 0), (True, 0), (True, 3)])
+    @pytest.mark.parametrize(
+        "cls,update",
+        [
+            *itertools.product(
+                ["D1BP", "D2BP", "L1BP", "L2BP", "HD1BP"],
+                ["sequential", "parallel"],
+            ),
+            ("HV1BP", "parallel"),
+        ],
+    )
+    def test_nan_messages_never_converge(self, cls, update, tree, tid):
+        if tree:
+            tn = qtn.TN_from_edges_rand(qtn.edges_1d_chain(4), 2, seed=42)
+        else:
+            tn = qtn.TN2D_rand(3, 3, 2, seed=42, dist="uniform")
+        t = tn.tensor_map[tid]
+        t.modify(data=t.data * np.nan)
+        bp = getattr(qbp, cls)(tn, update=update)
+        with pytest.warns(UserWarning, match="did not converge"):
+            bp.run(max_iterations=20)
+        assert not bp.converged
+        assert bp.n == 20
+        assert np.isnan(bp.mdiff)
+
+    @pytest.mark.parametrize("update", ["sequential", "parallel"])
+    @pytest.mark.parametrize("damping", [0.0, 0.1])
+    @pytest.mark.parametrize("cls", ["D1BP", "D2BP", "L1BP", "L2BP", "HD1BP"])
+    def test_lazy_trace(self, cls, damping, update):
+        tn = qtn.TN2D_rand(3, 3, 2, seed=42, dist="uniform")
+        opts = {"damping": damping, "update": update}
+
+        def run(tn):
+            bp = getattr(qbp, cls)(tn, **opts)
+            # zero tolerance skips distances, which can't be made concrete
+            bp.run(max_iterations=4, tol=0.0)
+            assert not bp.converged
+            assert bp.n == 4
+            return bp.contract(check_zero=False)
+
+        lazy_tn = tn.copy()
+        lazy_tn.apply_to_arrays(ar.lazy.array)
+        z = run(lazy_tn)
+        assert isinstance(z, ar.lazy.LazyArray)
+        assert z.compute() == pytest.approx(run(tn))
+
+    @pytest.mark.parametrize("cls", ["D1BP", "D2BP", "L1BP", "L2BP"])
+    def test_nan_distance_does_not_stop_early(self, cls):
+        tn = qtn.TN2D_rand(3, 3, 2, seed=42, dist="uniform")
+        bp = getattr(qbp, cls)(tn, distance=lambda x, y: float("nan"))
+        with pytest.warns(UserWarning, match="did not converge"):
+            bp.run(max_iterations=4)
+        assert bp.n == 4
+
+    @pytest.mark.parametrize("update", ["sequential", "parallel"])
+    @pytest.mark.parametrize("cls", ["D1BP", "D2BP", "L1BP", "L2BP"])
+    def test_partial_nan_distance(self, cls, update):
+        # only the bond of size 3 has an unknown distance
+        tn = qtn.MPS_rand_state(3, 3, phys_dim=1, seed=42)
+        for i in range(3):
+            tn[i].squeeze_()
+        tn.isel_({tn.bond(1, 2): slice(0, 2)})
+
+        def distance(x, y):
+            return float("nan") if 3 in x.shape else 0.0
+
+        bp = getattr(qbp, cls)(tn, update=update, distance=distance)
+        with pytest.warns(UserWarning, match="did not converge"):
+            bp.run(max_iterations=5)
+        assert bp.n == 5
+
+    @pytest.mark.parametrize(
+        "cls", ["D1BP", "D2BP", "L1BP", "L2BP", "HD1BP", "HV1BP"]
+    )
+    def test_zero_tol_turns_off_checks(self, cls):
+        # trees reach a fixed point, with no updates pending, in two sweeps
+        tn = qtn.TN_from_edges_rand(qtn.edges_1d_chain(4), 2, seed=42)
+        bp = getattr(qbp, cls)(tn)
+        bp.run(max_iterations=20, tol=0.0)
+        assert bp.n == 20
+        assert not bp.converged
+
+    @pytest.mark.skipif(not found_jax, reason="jax not installed")
+    @pytest.mark.parametrize("dtype", ["float32", "complex64"])
+    @pytest.mark.parametrize("cls", ["D1BP", "D2BP", "L1BP", "L2BP", "HD1BP"])
+    def test_jax_jit(self, cls, dtype):
+        import jax
+
+        tn = qtn.TN2D_rand(3, 3, 2, seed=42, dist="uniform", dtype=dtype)
+        params, skeleton = qtn.pack(tn)
+
+        def run(params):
+            # the default normalization of complex messages is not traceable
+            bp = getattr(qbp, cls)(
+                qtn.unpack(params, skeleton), normalize="L2"
+            )
+            bp.run(max_iterations=4, tol=0.0)
+            return bp.contract(check_zero=False)
+
+        assert complex(jax.jit(run)(params)) == pytest.approx(
+            complex(run(params)), rel=1e-4
+        )

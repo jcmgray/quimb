@@ -8,6 +8,8 @@ Release notes for `quimb`.
 
 - [`gen_region_counts`](#gen_region_counts) now computes counts faster for large sets of overlapping loops and ignores empty input regions.
 - Experimental ``HD1GBP`` now supports ``diis`` and custom ``distance`` functions, and can be contracted before the first iteration.
+- [`D1BP`](#D1BP), [`L1BP`](#L1BP), [`HD1BP`](#HD1BP) and experimental ``HD1GBP`` can now be traced, for example with ``autoray.lazy`` or ``jax.jit``, by calling ``run`` with ``tol=0.0``. As in [`D2BP`](#D2BP) and [`L2BP`](#L2BP), this skips computing message distances. For ``jax.jit`` with complex arrays, also set ``normalize="L2"``.
+- Belief propagation: ``run`` with ``tol=0.0`` now always performs ``max_iterations``, including on trees.
 - [`tensor_network_1d_compress`](#tensor_network_1d_compress): with a float ``equalize_norms``, the methods that leave a canonical form now rescale only the orthogonality center, so the output stays canonical. [`gate_with_submpo`](#MatrixProductState.gate_with_submpo), [`gate_nonlocal`](#MatrixProductState.gate_nonlocal) and [`CircuitMPSLazy`](#CircuitMPSLazy) then keep tracking the center exactly.
 - [`CircuitMPS.sample`](#CircuitMPS.sample) and [`CircuitPermMPS.sample`](#CircuitPermMPS.sample) now reuse the known orthogonality center, rather than finding it again on each call.
 
@@ -19,6 +21,8 @@ Release notes for `quimb`.
 
 - Experimental ``HD1GBP`` now masks zero and near-zero denominators, initializes messages in a reproducible order, passes arrays to custom damping functions and honors ``contract(optimize=...)``. It warns on unknown message keys and rejects unsupported update modes.
 - [`RegionGraph`](#RegionGraph) and [`gen_region_counts`](#gen_region_counts) now include higher-order intersections when computing region counts. Pruning keeps immediate parent links and preserves zero-count regions needed for consistent beliefs. Experimental ``HD1GBP`` now includes all incoming messages from each parent and rejects incomplete region coverage.
+- Belief propagation no longer reports convergence when messages contain NaN, or when a custom ``distance`` returns NaN.
+- [`D1BP`](#D1BP), [`D2BP`](#D2BP), [`L1BP`](#L1BP) and [`L2BP`](#L2BP) no longer report convergence too early when using ``damping``, mainly on trees, which could give wrong results. Damped runs on trees now take more iterations.
 - [`array_split`](#array_split) and [`svd_truncated`](#svd_truncated): cumulative cutoff modes (``"rsum2"``, ``"sum2"``, ``"rsum1"``, ``"sum1"``) no longer drop too many singular values for non-NumPy backends when the cutoff is near or below machine precision, and relative modes and ``info["error"]`` no longer under- or overflow at extreme scales ({issue}`448`).
 - [`array_split`](#array_split) and [`svd_truncated`](#svd_truncated): fix ``renorm`` handling for zero spectra, extreme scales, PyTorch autograd, and traced JAX or PyTorch calls with static ``max_bond`` truncation.
 - [`array_split`](#array_split) and [`svd_truncated`](#svd_truncated): ``cutoff <= 0.0`` now always turns off dynamic truncation, so exact zeros are no longer trimmed when ``renorm`` is on.

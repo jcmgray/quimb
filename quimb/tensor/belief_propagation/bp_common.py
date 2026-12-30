@@ -14,6 +14,15 @@ def prod(xs):
     return functools.reduce(operator.mul, xs)
 
 
+def update_max_mdiff(max_mdiff, mdiff):
+    """Get the largest distance so far. Unlike ``max``, any nan is kept, so
+    that unknown distances and nan messages never count as converged.
+    """
+    if math.isnan(mdiff):
+        return mdiff
+    return max(max_mdiff, mdiff)
+
+
 class BeliefPropagationCommon:
     """Common interfaces for belief propagation algorithms.
 
@@ -288,7 +297,10 @@ class BeliefPropagationCommon:
             relevant options are {`max_history`, `beta`, `rcond`}. If given,
             this updates the default set at initialization.
         tol : float, optional
-            The convergence tolerance for messages.
+            The convergence tolerance for messages. Set to ``0.0`` to turn off
+            convergence checks and always perform ``max_iterations``. Most
+            classes then skip computing distances too, so that messages can be
+            traced, for example with ``autoray.lazy`` arrays.
         tol_abs : float, optional
             The absolute convergence tolerance for maximum message update
             distance, if not given then taken as ``tol``.
@@ -365,7 +377,12 @@ class BeliefPropagationCommon:
 
             # check convergence
             self.converged |= max_mdiff < tol_abs
-            if (self._diis is None) and (tol_abs >= tol):
+            if (
+                (self._diis is None)
+                and (tol != 0.0)
+                and (tol_abs >= tol)
+                and not math.isnan(max_mdiff)
+            ):
                 # no pending updates means changes above tol have propagated
                 self.converged |= result.get("npending", None) == 0
             if tol_rolling_diff > 0.0:

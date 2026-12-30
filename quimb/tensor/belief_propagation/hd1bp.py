@@ -22,6 +22,7 @@ from .bp_common import (
     contract_hyper_messages,
     initialize_hyper_messages,
     prod,
+    update_max_mdiff,
 )
 
 
@@ -273,8 +274,10 @@ class HD1BP(BeliefPropagationCommon):
             new_m = self._normalize_fn(new_m)
             old_m = self.messages[key]
 
-            # pre-damp distance
-            mdiff = self._distance_fn(old_m, new_m)
+            if tol != 0.0:
+                # pre-damp distance
+                mdiff = self._distance_fn(old_m, new_m)
+                max_mdiff = update_max_mdiff(max_mdiff, mdiff)
 
             if self.damping:
                 new_m = self._damping_fn(old_m, new_m)
@@ -282,13 +285,13 @@ class HD1BP(BeliefPropagationCommon):
             # # post-damp distance
             # mdiff = self._distance_fn(old_m, new_m)
 
-            max_mdiff = max(mdiff, max_mdiff)
-
             # set and return the max diff so far
             new_messages[key] = new_m
             return max_mdiff
 
-        max_mdiff = 0.0
+        # skip redundant distances if tol is zero (e.g. for traced arrays)
+        # nan prevents convergence based on skipped distance checks
+        max_mdiff = float("nan") if tol == 0.0 else 0.0
 
         # hyper index messages
         for ix, tids in self.tn.ind_map.items():

@@ -12,6 +12,7 @@ from quimb.tensor.belief_propagation import (
 from quimb.tensor.belief_propagation.bp_common import (
     BeliefPropagationCommon,
     auto_add_indices,
+    update_max_mdiff,
 )
 from quimb.utils import check_opt
 
@@ -262,17 +263,20 @@ class HD1GBP(BeliefPropagationCommon):
         return m
 
     def iterate(self, tol=5e-6):
-        max_mdiff = 0.0
+        # nan prevents convergence based on skipped distance checks
+        max_mdiff = float("nan") if tol == 0.0 else 0.0
         nconv = 0
 
         # smaller children first so their updates are ready for denominators
         for pair in self._message_inds:
             m = self.compute_message(*pair)
             self.new_messages[pair] = m
-            mdiff = self._distance_fn(self.messages[pair].data, m.data)
-            max_mdiff = max(mdiff, max_mdiff)
-            if mdiff < tol:
-                nconv += 1
+            if tol != 0.0:
+                # skip redundant distance (e.g. for traced arrays)
+                mdiff = self._distance_fn(self.messages[pair].data, m.data)
+                max_mdiff = update_max_mdiff(max_mdiff, mdiff)
+                if mdiff < tol:
+                    nconv += 1
 
         # delay damping so all numerators use the previous sweep's messages
         for pair, m in self.new_messages.items():

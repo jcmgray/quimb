@@ -1,5 +1,7 @@
 """Hyper, vectorized, 1-norm, belief propagation."""
 
+import functools
+
 import autoray as ar
 
 from quimb.tensor.contraction import array_contract
@@ -10,6 +12,7 @@ from .bp_common import (
     contract_hyper_messages,
     initialize_hyper_messages,
     maybe_get_thread_pool,
+    update_max_mdiff,
 )
 
 
@@ -683,7 +686,7 @@ class HV1BP(BeliefPropagationCommon):
             futs = [self.pool.submit(f, *args) for args in f_args]
             mdiffs = (fut.result() for fut in futs)
 
-        return max(mdiffs)
+        return functools.reduce(update_max_mdiff, mdiffs)
 
     def iterate(self, tol=None):
         # first we compute new tensor output messages
@@ -708,7 +711,7 @@ class HV1BP(BeliefPropagationCommon):
             batched_outputs_m,
             self.masks_t,
         )
-        return max(t_max_mdiff, m_max_mdiff)
+        return update_max_mdiff(t_max_mdiff, m_max_mdiff)
 
     def get_messages_dense(self):
         """Get messages in individual form from the batched stacks."""

@@ -272,6 +272,33 @@ class TestHD1GBP:
         assert y.to_dense() == pytest.approx(np.diag([0, 0, -0.5]))
         assert x.to_dense()[2, 2] == -2.0
 
+    def test_nan_messages_never_converge(self):
+        tn = make_network("xab", "xbc", "xac")
+        tn.tensor_map[0].data[0] = np.nan
+        bp = HD1GBP(tn, [{0}, {1}, {2}])
+        with pytest.warns(UserWarning, match="did not converge"):
+            bp.run(max_iterations=20)
+        assert bp.n == 20
+        assert np.isnan(bp.mdiff)
+
+    def test_lazy_trace(self):
+        tn = make_network("xab", "xbc", "xac")
+        tn.tensor_map[0].data[0] = 2.0
+        regions = [{0}, {1}, {2}]
+
+        def run(tn):
+            bp = HD1GBP(tn, regions)
+            # zero tolerance skips distances, which can't be made concrete
+            bp.run(max_iterations=4, tol=0.0)
+            assert bp.n == 4
+            return bp.contract(check_zero=False)
+
+        lazy_tn = tn.copy()
+        lazy_tn.apply_to_arrays(ar.lazy.array)
+        z = run(lazy_tn)
+        assert isinstance(z, ar.lazy.LazyArray)
+        assert z.compute() == pytest.approx(run(tn))
+
     def test_negative_cutoff(self):
         tn = make_network("x", "x")
         with pytest.raises(ValueError, match="cutoff"):
