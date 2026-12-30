@@ -3437,8 +3437,8 @@ class TensorNetworkGenVector(TensorNetworkGen):
         G,
         where,
         sloops=None,
-        gauges=None,
         *,
+        gauges,
         num_joins=1,
         grow_from="all",
         strict_size=False,
@@ -3469,10 +3469,10 @@ class TensorNetworkGenVector(TensorNetworkGen):
             shortest loop found. If an explicit set of loops is given, only
             these loops are considered, but only if they pass through all sites
             in ``where``, and ``intersect`` is ignored.
-        gauges : dict[str, array_like], optional
+        gauges : dict[str, array_like]
             The store of gauge bonds, the keys being indices and the values
             being the vectors. Only bonds present in this dictionary will be
-            gauged.
+            gauged. The expansion assumes these are converged.
         intersect : bool, optional
             If ``loops`` is not an explicit set of loops, whether to consider
             self intersecting loops in the search for loops passing through
@@ -3577,8 +3577,8 @@ class TensorNetworkGenVector(TensorNetworkGen):
         self,
         terms,
         sloops=None,
-        gauges=None,
         *,
+        gauges,
         num_joins=1,
         grow_from="all",
         strict_size=False,
@@ -3630,7 +3630,8 @@ class TensorNetworkGenVector(TensorNetworkGen):
         G,
         where,
         gloops=None,
-        gauges=None,
+        *,
+        gauges,
         combine="prod",
         normalized=True,
         autocomplete=True,
@@ -3660,10 +3661,10 @@ class TensorNetworkGenVector(TensorNetworkGen):
             appears in at least one loop and use that size, or if ``"min"``,
             until the first valid loop is found. If an explicit set of loops
             is given, use only those.
-        gauges : dict[str, array_like], optional
+        gauges : dict[str, array_like]
             The store of gauge bonds, the keys being indices and the values
             being the vectors. Only bonds present in this dictionary will be
-            gauged.
+            gauged. The expansion assumes these are converged.
         combine : {"prod", "sum"}, optional
             How to combine the local expectations of each cluster.
         normalized : bool, "prod", "local" or "separate", "global", optional
@@ -3785,9 +3786,10 @@ class TensorNetworkGenVector(TensorNetworkGen):
     def norm_gloop_expand(
         self,
         gloops=None,
+        *,
+        gauges,
         autocomplete=False,
         autoreduce=True,
-        gauges=None,
         strip_exponent=False,
         optimize="auto",
         info=None,
@@ -3806,6 +3808,10 @@ class TensorNetworkGenVector(TensorNetworkGen):
             appears in at least one loop and use that size, or if ``"min"``,
             until the first valid loop is found. If an explicit set of loops
             is given, use only those.
+        gauges : dict[str, array_like]
+            The store of gauge bonds, the keys being indices and the values
+            being the vectors. Only bonds present in this dictionary will be
+            gauged. These are required here, but not modified.
         autocomplete : bool, optional
             Whether to automatically complete the local region graph by adding
             all required intersecting regions automatically.
@@ -3814,10 +3820,6 @@ class TensorNetworkGenVector(TensorNetworkGen):
             still be generated as intersecting regions of loops) to
             generalized loops with dangling bonds removed. Should only be used
             at a BP fixed point.
-        gauges : dict[str, array_like]
-            The store of gauge bonds, the keys being indices and the values
-            being the vectors. Only bonds present in this dictionary will be
-            gauged. These are required here, but not modified.
         strip_exponent : bool, optional
             If ``True``, return the exponent of the result, log10, as well as
             the rescaled 'mantissa'. Useful for very large or small values.
@@ -3920,7 +3922,7 @@ class TensorNetworkGenVector(TensorNetworkGen):
         terms,
         gloops=None,
         *,
-        gauges=None,
+        gauges,
         combine="prod",
         normalized=True,
         autocomplete=True,
@@ -3948,10 +3950,10 @@ class TensorNetworkGenVector(TensorNetworkGen):
             appears in at least one loop and use that size, or if ``"min"``,
             until the first valid loop is found. If an explicit set of loops
             is given, use only those.
-        gauges : dict[str, array_like], optional
+        gauges : dict[str, array_like]
             The store of gauge bonds, the keys being indices and the values
             being the vectors. Only bonds present in this dictionary will be
-            used.
+            used. The expansion assumes these are converged.
         combine : {"prod", "sum"}, optional
             How to combine the local expectations of each cluster.
         normalized : bool, "prod", "local" or "separate", "global", optional

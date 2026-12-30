@@ -991,9 +991,9 @@ class PEPSInfinite2D(TensorNetworkInfinite2DFlat):
         G,
         where,
         gloops=None,
-        gauges=None,
-        normalized=True,
         *,
+        gauges,
+        normalized=True,
         max_size=None,
         num_joins=1,
         allow_dangling=True,
@@ -1015,7 +1015,7 @@ class PEPSInfinite2D(TensorNetworkInfinite2DFlat):
         gloops : None, int, or sequence[sequence[site]], optional
             The generalized loops to use, or an integer max loop size, or
             ``None`` for the smallest non-trivial loop.
-        gauges : dict, optional
+        gauges : dict
             Diagonal bond gauges (environments), keyed by bond index.
         normalized : bool, optional
             Whether and how to normalize the result.
@@ -1073,7 +1073,7 @@ class PEPSInfinite2D(TensorNetworkInfinite2DFlat):
         terms,
         gloops=None,
         *,
-        gauges=None,
+        gauges,
         normalized=True,
         max_size=None,
         num_joins=1,
@@ -1095,7 +1095,7 @@ class PEPSInfinite2D(TensorNetworkInfinite2DFlat):
         gloops : None, int, or sequence[sequence[site]], optional
             The generalized loops to use, or an integer max loop size, or
             ``None`` for the smallest non-trivial loop.
-        gauges : dict, optional
+        gauges : dict
             Diagonal bond gauges (environments), keyed by bond index.
         normalized : bool, optional
             Whether and how to normalize the result.

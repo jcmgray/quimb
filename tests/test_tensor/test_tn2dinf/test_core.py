@@ -700,7 +700,7 @@ class TestPEPSInfinite2D:
 
         with pytest.raises(ValueError, match="both `gloops` and `max_size`"):
             psi.local_expectation_gloop_expand(
-                ham.get_gate(bt), bt, gloops=4, max_size=4
+                ham.get_gate(bt), bt, gloops=4, gauges={}, max_size=4
             )
 
     def test_gauge_all_simple_populates_and_normalizes(self):
