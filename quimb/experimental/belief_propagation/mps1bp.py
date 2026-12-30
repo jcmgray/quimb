@@ -1,3 +1,5 @@
+import math
+
 import autoray as ar
 
 import quimb.tensor as qtn
@@ -5,6 +7,7 @@ from quimb.tensor.belief_propagation.bp_common import (
     BeliefPropagationCommon,
     combine_local_contractions,
     create_lazy_community_edge_map,
+    update_max_mdiff,
 )
 from quimb.utils import oset
 
@@ -190,22 +193,30 @@ class MPS1BP(BeliefPropagationCommon):
 
         ncheck = len(self.touched)
         nconv = 0
-        max_mdiff = -1.0
+        # nan prevents convergence based on skipped distance checks
+        max_mdiff = float("nan") if tol == 0.0 else -1.0
         new_touched = oset()
 
         def _update_m(key, new):
             nonlocal nconv, max_mdiff
 
-            old = self.messages[key]
-            mdiff = new.distance(old)
-
-            if mdiff > tol:
-                # mark touching messages for update
+            if tol == 0.0:
+                # skip redundant distance (e.g. for traced arrays)
                 new_touched.update(self.touch_map[key])
             else:
-                nconv += 1
+                mdiff = new.distance(self.messages[key])
 
-            max_mdiff = max(max_mdiff, mdiff)
+                if mdiff <= tol:
+                    nconv += 1
+                else:
+                    # mark touching messages for update, also if nan
+                    new_touched.update(self.touch_map[key])
+                    if math.isnan(mdiff):
+                        # recheck this message, as nothing else may mark it
+                        new_touched.add(key)
+
+                max_mdiff = update_max_mdiff(max_mdiff, mdiff)
+
             self.messages[key] = new
 
         if self.update == "parallel":

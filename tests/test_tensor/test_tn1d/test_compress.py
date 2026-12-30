@@ -771,6 +771,16 @@ def test_srcmps_guess_sketch():
     assert new.distance_normalized(tn) < 1.05 * guess.distance_normalized(tn)
 
 
+@pytest.mark.parametrize("method", ["srcmps", "fit"])
+def test_tn_fit_sharing_bond_names(method):
+    psi = qtn.MPS_rand_state(6, 4, seed=42)
+    # a copy has the same bond names as the target
+    new = qtn.tensor_network_1d_compress(
+        psi, max_bond=4, method=method, tn_fit=psi.copy()
+    )
+    assert new.distance_normalized(psi) == pytest.approx(0.0, abs=1e-6)
+
+
 @pytest.mark.parametrize("method", ["srcmps", "fit", "fit-oversample"])
 def test_tn_fit(method):
     # with a guess supplied, the seed should have no effect

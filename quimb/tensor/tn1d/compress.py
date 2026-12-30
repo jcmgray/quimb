@@ -2660,8 +2660,8 @@ def tensor_network_1d_compress_srcmps(
             tn_fit.setdefault("permute_arrays", False)
             tn_fit = tensor_network_1d_compress(tn, **tn_fit)
 
-    # treat the guess as the bra side
-    tn_fit = tn_fit.conj()
+    # treat the guess as the bra side, its bonds may share names with `tn`
+    tn_fit = tn_fit.conj(mangle_inner=True)
 
     # compute the left environments
     left_envs = {}
